@@ -61,6 +61,8 @@ import DiveCore
             }
             return true
         }
+        // An ordinary key or a click while a modifier alone is the shortcut: the owner types a sign such as é. Keys from other programs do not count.
+        if case .single = shortcut, !recording, !(e.type == .keyDown && e.isARepeat), e.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == 0 { act(press.typed()) }
         // The key itself, or its repeats after a modifier came up first.
         if e.type == .keyDown, case .key(let code, let m, _) = shortcut, e.keyCode == code {
             return e.isARepeat || TalkShortcut.Modifiers(flags: e.modifierFlags.rawValue) == m
@@ -97,7 +99,7 @@ import DiveCore
         }
     }
 
-    /// OsmoDive is about to press this shortcut itself for a request. The app in front gets it, and no talk starts.
+    /// Sthyra is about to press this shortcut itself for a request. The app in front gets it, and no talk starts.
     private func makeWay(_ code: UInt16, _ flags: UInt) {
         guard case .key(let mine, let m, _) = shortcut, mine == code, TalkShortcut.Modifiers(flags: flags) == m, !recording else { return }
         press.ourOwnPress(at: ProcessInfo.processInfo.systemUptime)
@@ -114,7 +116,7 @@ import DiveCore
     /// Registers the current shortcut. If another app has it, right Option works until the owner picks a new one.
     private func arm() {
         guard live, case .key(let code, let m, _) = shortcut, let why = hot.set(code, m, shortcut) else { return }
-        problem = "\(why) OsmoDive uses \(TalkShortcut.standard.name) for now."
+        problem = "\(why) Sthyra uses \(TalkShortcut.standard.name) for now."
         shortcut = .standard
     }
 

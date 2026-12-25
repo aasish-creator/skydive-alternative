@@ -1,7 +1,7 @@
 import AppKit
 import DiveCore
 
-/// Removes OsmoDive's own dead rows from the macOS permission list after an update that changed the signature, then lets
+/// Removes Sthyra's own dead rows from the macOS permission list after an update that changed the signature, then lets
 /// macOS ask again. Support/install compares the signatures and leaves the note. This gives nothing: only the owner can
 /// switch a permission on.
 @MainActor enum StalePermissions {

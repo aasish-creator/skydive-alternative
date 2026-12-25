@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Sthyra.App/Sthyra.App.csproj" />
+    <Project Path="src/Sthyra.Core/Sthyra.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Sthyra.Core.Tests/Sthyra.Core.Tests.csproj" />
+    <Project Path="tests/Sthyra.WindowsCheck/Sthyra.WindowsCheck.csproj" />
+  </Folder>
+</Solution>

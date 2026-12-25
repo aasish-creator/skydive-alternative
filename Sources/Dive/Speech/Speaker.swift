@@ -2,7 +2,7 @@ import AVFoundation
 import DiveCore
 import Foundation
 
-/// OsmoDive's spoken replies: a macOS voice, or a cloud or local server voice played as it streams.
+/// Sthyra's spoken replies: a macOS voice, or a cloud or local server voice played as it streams.
 /// Answers wait for each other. Anything else that is being spoken is replaced by the new line. Any cloud failure, or no sound within four seconds, says the line with the Mac voice
 /// and keeps the reason in `problem` for the settings, so a reply is never lost in silence.
 /// Never logs the text or a key.
@@ -143,7 +143,10 @@ import Foundation
             switch voice {
             case .elevenlabs(let id):
                 key = KeyStore.read(VoiceProvider.elevenlabs.host)
-                request = try SpokenWire.elevenLabs(text: l.text, voice: id, key: key ?? "")
+                request = try SpokenWire.elevenLabs(text: l.text, voice: id, key: key ?? "", language: l.language)
+            case .sarvam(let name):
+                key = KeyStore.read(SpokenWire.sarvamHost)
+                request = try SpokenWire.sarvam(text: l.text, voice: name, language: l.language, speed: settings.speed.factor, key: key ?? "")
             case let .server(address, model, name):
                 key = SpokenWire.keyName(address).flatMap { KeyStore.read($0) }
                 request = try SpokenWire.serverSpeech(text: l.text, address: address, model: model, voice: name, speed: settings.speed.factor, key: key)
@@ -152,10 +155,12 @@ import Foundation
             // ElevenLabs gets no speed setting, so its own voice settings stay as the owner made them. It plays faster or slower here.
             try prepareEngine(rate: voice.kind == .elevenlabs ? settings.speed.factor : 1)
         } catch {
+            // ElevenLabs with a key but no voice: take the first voice of the account from the next line on.
+            if voice == .elevenlabs(voice: ""), KeyStore.read(VoiceProvider.elevenlabs.host)?.isEmpty == false { loadCloudVoices() }
             return fallBack(l.id, error.localizedDescription)
         }
         pending = 0; streamEnded = false; sounded = false
-        let id = l.id, net = net
+        let id = l.id, net = net, whole = voice.kind == .sarvam
         watchdog = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(SpokenWire.firstSound * 1_000_000_000))
             guard let self, !Task.isCancelled, self.line?.id == id, !self.sounded else { return }
@@ -166,6 +171,15 @@ import Foundation
                 let (bytes, response) = try await net.bytes(for: request)
                 let http = response as? HTTPURLResponse
                 let status = http?.statusCode ?? 0, type = http?.value(forHTTPHeaderField: "Content-Type")
+                if whole, (200..<300).contains(status) {
+                    var body = Data(), pcm = PCMStream()
+                    for try await b in bytes { body.append(b); if body.count > 20_000_000 { break } }
+                    guard let sound = SpokenWire.sarvamSound(body) else { await self?.fallBack(id, "\(company) sent no sound."); return }
+                    let samples = pcm.push(sound) + pcm.finish()
+                    guard await self?.play(samples, id) == true else { return }
+                    await self?.ended(id)
+                    return
+                }
                 if !(200..<300).contains(status) || SpokenWire.problem(status: status, contentType: type, body: Data(), company: company, key: key) != nil {
                     var body = Data()
                     for try await b in bytes { body.append(b); if body.count >= 4000 { break } }
@@ -328,7 +342,7 @@ import Foundation
             case .server(let address, _, _):
                 key = SpokenWire.keyName(address).flatMap { KeyStore.read($0) }
                 request = try SpokenWire.serverVoices(address: address, key: key)
-            case .system: return
+            case .system, .sarvam: return
             }
         } catch { listLine = error.localizedDescription; return }
         listLine = "Loading voices"
@@ -350,6 +364,7 @@ import Foundation
             }
             guard let self, self.settings.voice.kind == voice.kind else { return }
             self.cloudVoices = found; self.listLine = line
+            if self.settings.voice == .elevenlabs(voice: ""), let first = found.first { self.settings.voice = .elevenlabs(voice: first.id) }
         }
     }
 
@@ -369,7 +384,7 @@ extension Speaker: AVSpeechSynthesizerDelegate {
 }
 
 /// The text and the key go only to the server the owner chose. A redirect to another one is refused, so the reply is said by the Mac voice.
-private final class SameServer: NSObject, URLSessionTaskDelegate, Sendable {
+final class SameServer: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_: URLSession, task: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(SpokenWire.sameServer(task.originalRequest?.url, newRequest.url) ? newRequest : nil)
     }

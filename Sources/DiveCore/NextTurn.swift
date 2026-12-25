@@ -1,36 +1,41 @@
 import Foundation
 
 /// The wait after an action, until two reads of the screen agree. The first read that shows a change goes out at once, so the AI can think
-/// about the next step while the later reads check that the screen stays as it is.
+/// about the next step while the later reads check that the screen stays as it is. All times are in milliseconds.
 public enum Settle {
-    /// A read that takes longer than this is not done twice.
+    /// A slower read is not worth an extra one soon after the action.
     static let quickRead = 60.0
+    static let soon = 40.0, first = 100.0
+    /// Two reads this far apart must agree, from the start of one to the start of the other.
+    static let apart = 110.0
+    /// The last read begins no sooner than this. Many windows and pages come in two parts, and a menu or a sheet needs a moment to begin.
+    static let patient = 210.0
+    /// A screen that never stops, such as a video page, is taken as it is after this.
+    static let longest = 700.0, most = 12
 
     /// `early` gets one read, before the screen is known to be still. Whoever takes it must drop it if the result differs.
-    /// Without `early` the reads and waits are the plain ones: after 100 ms, then every 70 ms until two agree, nine at most.
+    /// Without it there is no extra read soon after the action.
     public static func wait<S>(readMS: Double, look: () async throws -> S, same: (S, S) -> Bool, changed: (S) -> Bool,
                                sleep: (Int) async throws -> Void, now: () -> Double, early: ((S) -> Void)?) async throws -> S {
         let began = now()
-        var waiting = early
-        // Only a screen that already changed is worth a turn: the old one would be wrong a moment later.
-        func offer(_ s: S) { if changed(s) { waiting?(s); waiting = nil } }
-        // An extra read soon after the action.
-        if waiting != nil, readMS <= quickRead {
-            try await sleep(40)
-            offer(try await look())
-        }
-        let left = 100 - (now() - began)
-        if left > 0 { try await sleep(Int(left.rounded(.up))) }
-        var last = try await look()
-        offer(last)
-        for _ in 0..<8 {
-            try await sleep(70)
-            let next = try await look()
-            if same(last, next) { return next }
-            offer(next)
+        // `since` is when the first of the reads that agree began.
+        var waiting = early, last: S?, since = 0.0, due = early != nil && readMS <= quickRead ? soon : first
+        for _ in 1..<most {
+            let left = due - (now() - began)
+            if left > 0 { try await sleep(Int(left.rounded(.up))) }
+            let start = now() - began, next = try await look()
+            // Only a screen that already changed is worth a turn: the old one would be wrong a moment later.
+            if waiting != nil, changed(next) { waiting?(next); waiting = nil }
+            if let last, same(last, next) {
+                if start - since >= apart, start >= patient { return next }
+            } else { since = start }
             last = next
+            let spent = now() - began
+            if spent >= longest { return next }
+            // A slow read already took most of the time between two reads. A short rest lets the app draw.
+            due = start < first ? first : max(since + apart, patient, spent + 15)
         }
-        return last
+        return try await look()
     }
 }
 

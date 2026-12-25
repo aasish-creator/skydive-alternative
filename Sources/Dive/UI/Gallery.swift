@@ -6,10 +6,10 @@ import SwiftUI
     static func screens() -> [(String, AnyView)] {
         func model(_ change: (PreviewModel) -> Void = { _ in }) -> PreviewModel { let m = PreviewModel(); change(m); return m }
         let ready = Permissions(trusted: true, sees: true, hears: nil)
-        let fresh = Permissions(trusted: false, sees: false, hears: ("The microphone is off for OsmoDive.", "Privacy_Microphone"))
+        let fresh = Permissions(trusted: false, sees: false, hears: ("The microphone is off for Sthyra.", "Privacy_Microphone"))
         let found = Connections(claude: .ready, chatgpt: .signedOut, local: nil)
-        func window(_ m: PreviewModel, _ page: Page, _ p: Permissions = ready, height: CGFloat = 660, connections: Connections = found) -> AnyView {
-            AnyView(HomeWindow(engine: m, page: page, permissions: p, connections: connections).frame(width: 780, height: height))
+        func window(_ m: PreviewModel, _ page: Page, _ p: Permissions = ready, height: CGFloat = 700, connections: Connections = found) -> AnyView {
+            AnyView(HomeWindow(engine: m, page: page, permissions: p, connections: connections).frame(width: 900, height: height))
         }
         let speaking = VoiceMeter()
         speaking.start()
@@ -24,13 +24,16 @@ import SwiftUI
         func ai(_ choice: ModelChoice, _ c: Connections, height: CGFloat, _ fill: (PickerForm) -> Void) -> AnyView {
             let m = model { $0.ai = choice }, f = PickerForm(draft: choice, connections: c)
             fill(f)
-            return AnyView(HomeWindow(engine: m, page: .ai, permissions: ready, connections: c, form: f).frame(width: 780, height: height))
+            return AnyView(HomeWindow(engine: m, page: .ai, permissions: ready, connections: c, form: f).frame(width: 900, height: height))
         }
         let codex = ModelList(main: ["gpt-6-luna", "gpt-5.6-luna"], other: ["gpt-reserve", "gpt-5.6-terra"])
         let chatReady = Connections(claude: .ready, chatgpt: .ready, local: nil)
-        let router = ModelChoice(.api, address: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-5.5")
+        let router = ModelChoice(.api, address: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-5.6")
         return [
             ("icon-marks", AnyView(Marks())),
+            ("icon-orbs", AnyView(Orbs())),
+            ("icon-app", AnyView(AppMark(size: 412).frame(width: 512, height: 512))),
+            ("icon-app-small", AnyView(AppMark(size: 412, fine: false).frame(width: 512, height: 512))),
             ("window-ai-chatgpt-other-models", ai(ModelChoice(.chatgpt, model: "gpt-5.6-terra"), chatReady, height: 820) { $0.found = codex }),
             ("window-ai-chatgpt-recommended", ai(ModelChoice(.chatgpt, model: "gpt-6-luna"), chatReady, height: 820) { $0.found = codex }),
             ("window-ai-copied-prompt", ai(ModelChoice(.claude), found, height: 660) { $0.copied = true }),
@@ -44,6 +47,8 @@ import SwiftUI
             ("window-listening", window(model(), .listening, height: 800)),
             ("window-listening-all-on", window(model { $0.handsFree = true; $0.nameOnly = true; $0.eyes = true; $0.showEyes = true; $0.instant = true }, .listening, height: 900)),
             ("window-listening-czech", window(model { $0.language = SpeechLanguage.saved("cs-CZ") }, .listening, height: 760)),
+            ("window-listening-telugu", window(model { $0.language = .telugu; $0.speechInstalled = false; $0.hearingKeyMissing = "Sarvam"; $0.speaker = Speaker(preview: SpokenReplies(when: .always, voice: .sarvam(voice: "kavitha_te_conversation")), voices: []) }, .listening, height: 1500)),
+            ("window-home-telugu", window(model { $0.language = .telugu; $0.speechInstalled = false; $0.hearingKeyMissing = "Sarvam" }, .home)),
             ("window-listening-no-speech", window(model { $0.speechInstalled = false; $0.speechReady = false }, .listening)),
             ("window-spoken-basic-voices", window(model(), .listening, height: 1500)),
             ("window-spoken-premium-voices", window(model { $0.speaker = Speaker(preview: SpokenReplies(when: .always, voice: .system("com.apple.voice.premium.en-US.Ava")), voices: [
@@ -63,12 +68,13 @@ import SwiftUI
             ("window-ai-claude-key", ai(.claudeKey(), found, height: 1000) { $0.key = "sk-ant-api03-000000000000000000"; $0.check = KeyCheck(ok: true, line: "The key works and the model is there.") }),
             ("window-ai-chatgpt-rejected", window(model { $0.ai = ModelChoice(.chatgpt, model: "gpt-4.1-nano"); $0.aiProblem = ModelRejected(model: "gpt-4.1-nano").localizedDescription }, .ai, height: 860, connections: Connections(claude: .ready, chatgpt: .ready, local: nil))),
             ("window-ai-chatgpt-signed-out", window(model { $0.ai = ModelChoice(.chatgpt) }, .ai, height: 760)),
-            ("window-ai-api-key", window(model { $0.ai = ModelChoice(.api, address: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-5.5") }, .ai, height: 840)),
+            ("window-ai-api-key", window(model { $0.ai = ModelChoice(.api, address: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-5.6") }, .ai, height: 840)),
             ("window-ai-local-none", window(model { $0.ai = ModelChoice(.local, address: "http://localhost:11434/v1") }, .ai, height: 840, connections: Connections(claude: .ready, chatgpt: .missing, local: nil))),
             ("window-actions", window(model(), .actions, height: 720)),
             ("window-actions-simultaneous-off", window(model { $0.simultaneous = false }, .actions, height: 720)),
             ("window-actions-never-ask-no-screen", window(model { $0.asks = false; $0.pictures = true }, .actions, Permissions(trusted: true, sees: false, hears: nil))),
             ("window-general", window(model(), .general)),
+            ("window-home-not-asked-yet", window(model(), .home, Permissions(trusted: true, sees: true, hears: ("macOS asks for the microphone and for Speech Recognition. Allow both.", nil)))),
             ("window-general-no-accessibility", window(model(), .general, Permissions(trusted: false, sees: true, hears: nil))),
             ("window-shortcut-1-default", window(model(), .listening, height: 760)),
             ("window-shortcut-2-recording", window(model { $0.talkKey.preview(.standard, recording: true) }, .listening, height: 760)),
@@ -79,7 +85,7 @@ import SwiftUI
             ("window-shortcut-6-taken", window(model { $0.talkKey.preview(.standard, problem: "Another app already uses Control+Space. Your shortcut is still right Option.") }, .listening, height: 760)),
             ("window-shortcut-7-home", window(model { $0.talkKey.preview(.key(49, [.control, .option, .shift])) }, .home)),
             ("overlay-1b-listening-custom", hud(HUDState(status: "Listening", listening: true, talkKey: TalkShortcut.key(49, .control).short), meter: speaking)),
-            ("part-update-card", AnyView(UpdateCard(tag: "v0.9.0", working: false) {}.frame(width: 556).padding(Space.xl).background(Color(nsColor: .windowBackgroundColor)))),
+            ("part-update-card", AnyView(UpdateCard(tag: "v0.9.0", working: false) {}.frame(width: 556).padding(Space.xl).background(Color.surface))),
             ("overlay-1-listening", hud(HUDState(status: "Listening", listening: true), meter: speaking)),
             ("overlay-2-transcript", hud(HUDState(status: "open Notes and make a new note called groceries", listening: true), meter: speaking)),
             ("overlay-3-working", hud(working)),
@@ -94,25 +100,36 @@ import SwiftUI
         ]
     }
 
+    /// The orb in every mood.
+    struct Orbs: View {
+        private let moods: [(String, Orb.Mood, [CGFloat])] = [("Calm", .calm, []), ("Hearing", .hearing, [0.2, 0.5, 0.4, 0.7, 0.9]), ("Hands-free", .openMic, [0, 0.1, 0.2, 0.1, 0.3]), ("Working", .working, []), ("Asking", .asking, []), ("Stopped", .stopped, [])]
+        var body: some View {
+            HStack(spacing: 44) {
+                ForEach(moods, id: \.0) { m in VStack(spacing: 20) { Orb(mood: m.1, size: 150, levels: m.2, moving: false); Text(m.0).font(.rowTitle) } }
+            }
+            .padding(50).background(Color.surface)
+        }
+    }
+
     /// The app icon at three sizes, and the menu bar glyph in each state, on a strip like the menu bar.
     struct Marks: View {
         var body: some View {
             VStack(alignment: .leading, spacing: Space.xl) {
                 HStack(alignment: .bottom, spacing: Space.xl) {
                     ForEach([30, 52, 128] as [CGFloat], id: \.self) { size in
-                        VStack(spacing: Space.s) { AppMark(size: size); Text("\(Int(size)) pt").font(.rowDetail).foregroundStyle(.secondary) }
+                        VStack(spacing: Space.s) { AppMark(size: size, fine: size > 40); Text("\(Int(size)) pt").font(.rowDetail).foregroundStyle(Color.quiet) }
                     }
                     VStack(spacing: Space.s) {
-                        ZStack { Circle().fill(Color.dive.opacity(0.16)); MarkGlyph(tint: .dive).frame(width: 16, height: 16) }.frame(width: 30, height: 30)
-                        Text("Pill").font(.rowDetail).foregroundStyle(.secondary)
+                        Orb(size: 68, moving: false)
+                        Text("Overlay").font(.rowDetail).foregroundStyle(Color.quiet)
                     }
                 }
                 HStack(spacing: Space.xl) {
                     ForEach(Array(states.enumerated()), id: \.offset) { _, s in
                         VStack(spacing: Space.s) {
-                            Image(nsImage: Mark.menuBar(bars: s.lit, dot: s.dot, label: s.name)).renderingMode(.template).foregroundStyle(.primary)
+                            Image(nsImage: Mark.menuBar(s.state, label: s.name)).renderingMode(.template).foregroundStyle(.primary)
                                 .frame(width: 18, height: 22)
-                            Text(s.name).font(.rowDetail).foregroundStyle(.secondary)
+                            Text(s.name).font(.rowDetail).foregroundStyle(Color.quiet)
                         }
                     }
                 }
@@ -120,17 +137,17 @@ import SwiftUI
                 .background(.bar, in: RoundedRectangle(cornerRadius: 8))
                 HStack(spacing: Space.xl) {
                     ForEach(Array(states.enumerated()), id: \.offset) { _, s in
-                        Image(nsImage: Mark.menuBar(bars: s.lit, dot: s.dot, label: s.name)).resizable().renderingMode(.template).foregroundStyle(.primary)
+                        Image(nsImage: Mark.menuBar(s.state, label: s.name)).resizable().renderingMode(.template).foregroundStyle(.primary)
                             .frame(width: 72, height: 72)
                     }
                 }
             }
-            .padding(Space.xl).background(Color(nsColor: .windowBackgroundColor))
+            .padding(Space.xl).background(Color.surface)
         }
-        private let states: [(name: String, lit: Bool, dot: Mark.Dot)] = [("Idle", false, .solid), ("Holding key", true, .solid), ("Hands-free", true, .ring), ("Working", false, .three)]
+        private let states: [(name: String, state: Mark.State)] = [("Idle", .idle), ("Holding key", .listening), ("Hands-free", .handsFree), ("Working", .working)]
     }
 
-    /// A busy desktop behind the overlay, so glass shows.
+    /// A busy desktop behind the overlay, so its edges are tested.
     static var backdrop: some View {
         LinearGradient(colors: [Color(red: 0.16, green: 0.32, blue: 0.62), Color(red: 0.78, green: 0.42, blue: 0.36), Color(red: 0.95, green: 0.8, blue: 0.55)], startPoint: .topLeading, endPoint: .bottomTrailing)
     }

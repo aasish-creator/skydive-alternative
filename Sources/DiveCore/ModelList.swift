@@ -34,16 +34,16 @@ public struct ModelList: Equatable, Sendable {
 /// setting up another model. Field and button names match the AI Model page exactly.
 public enum SetupPrompt {
     public static let text = """
-    Help me set up OsmoDive, a Mac app I control by voice, to use a different AI model. Walk me through it one step at a time and wait for me after each step.
+    Help me set up Sthyra, a Mac app I control by voice, to use a different AI model. Walk me through it one step at a time and wait for me after each step.
 
-    What OsmoDive needs:
+    What Sthyra needs:
     - A server that speaks the OpenAI chat completions format (it calls <Address>/chat/completions with streaming). For example: OpenAI (https://api.openai.com/v1), OpenRouter (https://openrouter.ai/api/v1), Gemini (https://generativelanguage.googleapis.com/v1beta/openai), or a local Ollama (http://localhost:11434/v1) or LM Studio (http://localhost:1234/v1) on this Mac.
     - A fast model that follows short instructions well. A model that can read images helps when "Look at pictures" is on.
     - If I have a ChatGPT plan instead, I can pick "ChatGPT plan" and choose a model under "Model". Models under "Other models" also work but may be slower.
     - If I have an Anthropic API key, I can pick "Claude API key (fast)" under "Provider" instead. It talks to Anthropic directly and has its own "API key" field with the same buttons.
 
-    Where it goes in OsmoDive:
-    1. Click the OsmoDive icon in the menu bar and choose "Show OsmoDive".
+    Where it goes in Sthyra:
+    1. Click the Sthyra icon in the menu bar and choose "Show Sthyra".
     2. Open the "AI Model" page.
     3. Under "Provider", choose "API key" for a server on the internet, or "Local model" for Ollama or LM Studio on this Mac.
     4. Fill in the fields:
@@ -57,8 +57,8 @@ public enum SetupPrompt {
     - Pick a provider and a model for my needs and budget.
     - Install and start Ollama or LM Studio and download a model, if I want a local one.
     - Make an API key on the provider's website, if I need one.
-    - Fix any error the "Test" button or OsmoDive shows.
+    - Fix any error the "Test" button or Sthyra shows.
 
-    Important: never ask me to paste my API key into this chat, and never put it in a file or a command. I paste the key only into the "API key" field in OsmoDive, which keeps it in my macOS keychain.
+    Important: never ask me to paste my API key into this chat, and never put it in a file or a command. I paste the key only into the "API key" field in Sthyra, which keeps it in my macOS keychain.
     """
 }

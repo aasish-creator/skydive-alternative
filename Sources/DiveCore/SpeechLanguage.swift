@@ -1,7 +1,8 @@
 import Foundation
 
-/// The language OsmoDive listens in. Apple's on-device dictation hears it while the owner talks,
+/// The language Sthyra listens in. Apple's on-device dictation hears it while the owner talks,
 /// and Parakeet, when installed for it, writes the final words. Either way the audio stays on this Mac.
+/// Telugu is the exception: no model on this Mac hears it, so a speech service the owner picks writes the words.
 public struct SpeechLanguage: Hashable, Sendable, Identifiable {
     /// A BCP-47 tag, such as cs-CZ.
     public let id: String
@@ -22,6 +23,10 @@ public struct SpeechLanguage: Hashable, Sendable, Identifiable {
         }
         /// The model's folder in the Hugging Face cache.
         public var cacheFolder: String { "models--" + repository.replacingOccurrences(of: "/", with: "--") }
+        /// The download in this folder is complete. The names there are links to files that appear only once each is whole.
+        public static func finished(_ folder: String) -> Bool {
+            ["config.json", "model.safetensors"].allSatisfy { FileManager.default.fileExists(atPath: folder + "/" + $0) }
+        }
     }
 
     /// The languages of Parakeet v3, from its model card.
@@ -29,11 +34,17 @@ public struct SpeechLanguage: Hashable, Sendable, Identifiable {
 
     /// The two-letter code, such as cs.
     public var code: String { String(id.prefix { $0 != "-" }).lowercased() }
-    /// English keeps v2, which every English test of OsmoDive ran on.
+    /// English keeps v2, which every English test of Sthyra ran on.
     public var model: Model? { code == "en" ? .v2 : Self.v3.contains(code) ? .v3 : nil }
+    /// Heard by a speech service, with the owner's own key (see HearingService).
+    public var online: Bool { model == nil }
+    /// The name in English, for sentences.
+    public var english: String { code == "te" ? "Telugu" : name }
 
     public static let key = "speechLanguage"
     public static let english = SpeechLanguage("en-US", "English (US)")
+    /// Telugu the way it is spoken, with English words in it. Plain English is understood too.
+    public static let telugu = SpeechLanguage("te-IN", "తెలుగు + English")
     /// Languages that macOS can dictate on the Mac, Parakeet v3 hears, and Words has safety and spoken words for.
     /// Parakeet v3 hears more (Danish, Greek, Swedish, Ukrainian…): a language joins this list with its words in Words.
     public static let all: [SpeechLanguage] = [
@@ -41,12 +52,12 @@ public struct SpeechLanguage: Hashable, Sendable, Identifiable {
         SpeechLanguage("cs-CZ", "Čeština"), SpeechLanguage("de-DE", "Deutsch"), SpeechLanguage("es-ES", "Español"),
         SpeechLanguage("fr-FR", "Français"), SpeechLanguage("it-IT", "Italiano"), SpeechLanguage("nl-NL", "Nederlands"),
         SpeechLanguage("pl-PL", "Polski"), SpeechLanguage("pt-BR", "Português (Brasil)"), SpeechLanguage("pt-PT", "Português (Portugal)"),
-        SpeechLanguage("sk-SK", "Slovenčina"),
+        SpeechLanguage("sk-SK", "Slovenčina"), telugu,
     ]
     /// The two-letter codes of `all`.
     public static let codes = Set(all.map(\.code))
 
-    /// The saved language. English until the owner picks another, so an update never changes how OsmoDive hears.
+    /// The saved language. English until the owner picks another, so an update never changes how Sthyra hears.
     public static func saved(_ stored: String?) -> SpeechLanguage { all.first { $0.id == stored } ?? english }
     public static var current: SpeechLanguage { saved(UserDefaults.standard.string(forKey: key)) }
 }

@@ -14,11 +14,11 @@ import Foundation
     /// The model's folder on disk: the pinned revision, else any other one.
     private static func folder(_ model: SpeechLanguage.Model?) -> String? {
         guard let model else { return nil }
-        let found = (try? FileManager.default.contentsOfDirectory(atPath: snapshots(model))) ?? []
+        let found = ((try? FileManager.default.contentsOfDirectory(atPath: snapshots(model))) ?? []).filter { SpeechLanguage.Model.finished(snapshots(model) + "/" + $0) }
         return (found.first { $0 == model.revision } ?? found.first { !$0.hasPrefix(".") }).map { snapshots(model) + "/" + $0 }
     }
     static func installed(_ model: SpeechLanguage.Model?) -> Bool { FileManager.default.isExecutableFile(atPath: python) && folder(model) != nil }
-    /// Installed for the language OsmoDive listens in.
+    /// Installed for the language Sthyra listens in.
     static var installed: Bool { installed(SpeechLanguage.current.model) }
     /// The model this helper runs.
     private(set) var model = SpeechLanguage.current.model

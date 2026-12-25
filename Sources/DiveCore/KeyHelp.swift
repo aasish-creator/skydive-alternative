@@ -17,7 +17,7 @@ public enum KeyHelp {
         "api.anthropic.com": Provider(name: "Anthropic", page: URL(string: "https://platform.claude.com/settings/keys")!, prefix: "sk-ant-"),
     ]
 
-    /// The provider behind a server address, when OsmoDive knows it.
+    /// The provider behind a server address, when Sthyra knows it.
     public static func provider(for server: URL?) -> Provider? { server?.host.flatMap { providers[$0.lowercased()] } }
 
     /// The key in copied text, or nil when the text does not look like a key for this server.
@@ -57,7 +57,7 @@ public struct KeyCheck: Equatable, Sendable {
 
 extension ServerSession {
     /// Checks a key with calls that cost nothing: the model list, or OpenRouter's key page. Never asks the model anything.
-    /// Lines are OsmoDive's own words, never the server's, so no part of the key can show.
+    /// Lines are Sthyra's own words, never the server's, so no part of the key can show.
     public static func check(_ server: URL, key: String?, model: String, timeout: TimeInterval = 10,
                              configuration: URLSessionConfiguration = .ephemeral) async -> KeyCheck {
         guard let key = key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return KeyCheck(ok: false, line: "Type or paste a key first.") }

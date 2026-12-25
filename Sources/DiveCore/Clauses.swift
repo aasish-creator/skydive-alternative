@@ -290,7 +290,10 @@ public enum Clauses {
             let before = groups[groups.count - 1].last!
             let words = Set(c.key.split(separator: " ").map(String.init))
             // Only "also", "at the same time" or "meanwhile" says the tasks are separate. "Check my calendar and text Anna what I have" is one.
-            let separate = c.joiner == .also && words.isDisjoint(with: pointers) && !setup.contains(before.verb ?? "")
+            // "Search for Coldplay and also play the first song": the song is one that search finds.
+            let after = c.key.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+            let found = ["search", "google"].contains(before.verb ?? "") && onResult.contains(c.verb ?? "") && pointsAt.contains(after)
+            let separate = c.joiner == .also && words.isDisjoint(with: pointers) && !setup.contains(before.verb ?? "") && !found
             if separate { groups.append([c]) } else { groups[groups.count - 1].append(c) }
         }
         guard groups.count > 1 else { return nil }

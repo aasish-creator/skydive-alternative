@@ -100,14 +100,35 @@ private func verdict(_ s: Step, _ t: Target? = nil, focus: Target? = nil, app: S
 }
 
 @Test func namingAndPointing() {
-    #expect(OpenTalk.direct("Dive, open Notes") == "open Notes" && OpenTalk.direct("Hey Dive open Notes") == "open Notes")
-    #expect(OpenTalk.direct("Osmo Dive, open Notes") == "open Notes" && OpenTalk.direct("hey osmodive open Notes") == "open Notes" && OpenTalk.direct("Osmo, open Notes") == nil)
-    #expect(OpenTalk.direct("Dive into the report") == nil && OpenTalk.direct("Dive") == nil && OpenTalk.direct("open Dive now") == nil)
-    for t in ["Osmo Dive.", "OsmoDive", "Hey, Osmo Drive!", "Ozmo dive?"] { #expect(OpenTalk.calls(t), "\(t)") }
-    #expect(OpenTalk.direct("Ozmo drive, open Notes") == "open Notes" && !OpenTalk.calls("Osmo Dive, open Notes") && !OpenTalk.calls("open Notes") && OpenTalk.direct("Osmo died, open notes.") == "open notes." && OpenTalk.direct("drive to work") == nil)
+    #expect(OpenTalk.direct("Sthyra, open Notes") == "open Notes" && OpenTalk.direct("hey sthyra open Notes") == "open Notes")
+    #expect(OpenTalk.direct("Sthyra") == nil && OpenTalk.direct("open Sthyra now") == nil)
+    #expect(!OpenTalk.calls("Sthyra, open Notes") && !OpenTalk.calls("open Notes"))
     #expect(OpenTalk.points("what is this") && OpenTalk.points("Click that one") && !OpenTalk.points("open Notes"))
     #expect(Prompt.turn(app: "A", targets: [], request: "open this", history: [], pointing: "The owner is pointing at control 3").contains("\nThe owner is pointing at control 3\nRequest: open this"))
 }
+
+/// "Sthyra." and then, after a pause, the request: the engine puts the name in front of it. With the old name there it was dropped.
+@Test func theRequestMayFollowTheNameLater() {
+    for t in ["open Notes", "Quit Finder.", "stop"] { #expect(OpenTalk.direct(OpenTalk.named(t)) == t) }
+}
+
+/// "Sthyra" is no English word. This is what Parakeet wrote when ten Mac voices said it.
+@Test(arguments: ["Sthyra", "Sthira", "Sthera", "Stira", "Styra", "Sphera", "Sphira", "Sfira", "Svira", "Sira", "Syrah", "Scyra", "Slira", "Sera",
+                  "Hey Sthyra", "Hay Sthira", "Hey Stira", "Hey Sphira", "Hey Sira", "PaySthira", "Pace Fira", "Ace Fira", "Hase Thera", "Haste Thira", "Pays theora", "Ace theora"])
+func theNameHoweverItIsWritten(_ heard: String) {
+    #expect(OpenTalk.calls(heard) && OpenTalk.calls(heard + "."))
+    #expect(OpenTalk.direct(heard + ", open Notes") == "open Notes" && OpenTalk.direct(heard + " open Notes") == "open Notes")
+}
+
+/// Ordinary words it turns into count only when a comma sets them apart, as in "Steel, open notes".
+@Test(arguments: ["Steel", "Steer", "Stirr", "Stirrup", "Spiral", "Sterile"]) func ordinaryWordsAreTheNameOnlyWithAComma(_ word: String) {
+    #expect(OpenTalk.direct(word + ", open notes.") == "open notes.")
+    #expect(OpenTalk.direct(word + " prices went up") == nil && !OpenTalk.calls(word))
+}
+
+@Test(arguments: ["Sarah, open the door", "Stella, come here", "Still, open the window", "Siri, open Notes", "Sir, open the door", "Sierra, open Notes", "Syria is hot",
+                  "Stereo on", "Series two is out", "Hey there, open the door", "Pay the rent", "Dive into the report", "Steering is hard"])
+func talkThatIsNotTheName(_ text: String) { #expect(OpenTalk.direct(text) == nil && !OpenTalk.calls(text)) }
 
 @Test func scrollingOn() {
     var r = Router()

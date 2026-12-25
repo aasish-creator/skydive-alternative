@@ -183,7 +183,7 @@ private let rightOption = option | 0x40, leftOption = option | 0x20
     #expect([p.down(at: 10), p.down(at: 10.5), p.up(at: 11), p.down(at: 11.1)] == [.none, .none, .none, .start])
 }
 
-@Test func osmoDivesOwnPressStartsNothing() {
+@Test func sthyrasOwnPressStartsNothing() {
     var p = TalkPress()
     p.ourOwnPress(at: 10)
     #expect([p.down(at: 10.01), p.up(at: 10.02), p.down(at: 10.4)] == [.none, .none, .start])

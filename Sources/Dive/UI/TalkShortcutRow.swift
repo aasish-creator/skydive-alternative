@@ -4,12 +4,17 @@ import SwiftUI
 /// "Talk shortcut" on the Listening page: the current one, Record, ready-made choices and Reset.
 struct TalkShortcutSection: View {
     @ObservedObject var talk: TalkKey
+    private static let claude = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") != nil
+    private var note: String? {
+        talk.shortcut.note ?? (Self.claude && talk.shortcut.matches(.standard)
+            ? "The Claude app can open on a double tap of Option too. If it does, turn that off in Claude's settings or pick another shortcut here." : nil)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            SettingsSection("Talk shortcut", footer: talk.recording ? "If nothing happens when you press them, macOS or another app already uses those keys." : talk.shortcut.note) {
+            SettingsSection("Talk shortcut", footer: talk.recording ? "If nothing happens when you press them, macOS or another app already uses those keys." : note) {
                 if talk.recording {
-                    SettingRow("Press the keys you want", symbol: "record.circle", tint: .red,
+                    SettingRow("Press the keys you want", symbol: "record.circle",
                                detail: "A key with modifiers, such as Control+Space, an F-key, or one right modifier alone. Escape cancels.") {
                         HStack(spacing: Space.m) {
                             Keycap(talk.held.isEmpty ? "…" : talk.held + "…", wide: true)
@@ -17,7 +22,7 @@ struct TalkShortcutSection: View {
                         }.fixedSize()
                     }
                 } else {
-                    SettingRow("Talk shortcut", symbol: "keyboard.fill", tint: .dive, detail: "Hold it and speak, let go to send. Tap it twice for hands-free.") {
+                    SettingRow("Talk shortcut", symbol: "keyboard.fill", detail: "Hold it and speak, let go to send. Tap it twice for hands-free.") {
                         HStack(spacing: Space.m) {
                             Keycap(talk.shortcut.short, wide: true).accessibilityLabel(talk.shortcut.name)
                             Button("Record") { talk.record() }.accessibilityHint("Then press the keys you want")
@@ -25,18 +30,17 @@ struct TalkShortcutSection: View {
                     }
                 }
                 RowDivider()
-                SettingRow("Ready-made shortcuts", symbol: "list.bullet", tint: .gray) {
+                SettingRow("Ready-made shortcuts", symbol: "list.bullet") {
                     if !talk.chosen.matches(.standard) || !talk.shortcut.matches(.standard) {
                         Button("Reset") { talk.choose(.standard) }.accessibilityHint("Goes back to right Option")
                     }
-                    Menu("Choose") {
+                    SoftMenu("Choose") {
                         ForEach(TalkShortcut.singles, id: \.self, content: choice)
                         Divider()
                         ForEach(TalkShortcut.combinations, id: \.self, content: choice)
                         Divider()
                         Menu("Function keys") { ForEach(TalkShortcut.functions, id: \.self, content: choice) }
                     }
-                    .fixedSize()
                 }
             }
             if let problem = talk.problem { Notice(text: problem) }

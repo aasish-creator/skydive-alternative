@@ -12,7 +12,7 @@ public enum Verdict: Equatable, Sendable {
 /// Every step from every lane passes here right before it runs.
 /// Rules follow Freefall's gate.py (MIT), with label checks added.
 public enum Safety {
-    private static let risky = #"(?i)\b(send|reply all|forward|delete|remove|erase|trash|discard|don['’]?t save|pay|buy|purchase|order|checkout|check out|subscribe|unsubscribe|transfer|withdraw|donate|submit|post|publish|tweet|share|invite|confirm|approve|accept|agree|authorize|allow|grant|install|uninstall|reset|format|sign out|log out|shut down|restart|deploy|merge|overwrite|replace|clear all)\b"#
+    private static let risky = #"(?i)\b(send|reply all|forward|delete|remove|erase|trash|bin|discard|don['’]?t save|pay|payment|buy|purchase|order|checkout|check out|subscribe|unsubscribe|transfer|withdraw|donate|submit|post|publish|tweet|share|invite|confirm|approve|accept|agree|authorize|allow|grant|install|uninstall|reset|reformat|format (?:(?:the|this|your) )?(?:sd )?(?:disk|drive|volume|card|stick|device|partition)|sign ?out|sign ?off|log ?out|log ?off|shut ?down|restart|deploy|merge|overwrite|replace|clear all)\b"#
     private static let shell = #"(?i)(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)"#
     private static let runs = #"(?i)\b(run|execute|debug|paste|play|start|launch|continue)\b"#
     /// Apps where typed or pasted text can run as code. Matched broadly: a wrong match only costs a question.
@@ -41,7 +41,7 @@ public enum Safety {
     }
 
     /// `app` and `bundle` describe what was found on disk; `bundle` is nil for a folder.
-    /// `alias` is set only for an exact match in the fixed name table, never for a guess from part of a name.
+    /// `alias` is set when what was said is the app's name, also when it only sounds the same, never for a guess from part of a name.
     public static func checkOpen(app: String, bundle: String?, alias: String?, request: String) -> Verdict {
         let label = shown(app)
         if hit(guardedApps, app) || bundle.map(runsCode) == true { return .confirm("Open \(label)?") }
@@ -94,14 +94,22 @@ public enum Safety {
         return .confirm(query.isEmpty ? "Open \(site)?" : "Search \(site) for “\(shown(query))”?")
     }
 
-    private static let safeCombos: Set<String> = ["cmd+l", "cmd+t", "cmd+f", "cmd+c", "cmd+a", "cmd+z", "cmd+shift+z", "cmd+s", "cmd+n", "cmd+r", "cmd+[", "cmd+]", "cmd+=", "cmd+-", "ctrl+tab", "ctrl+shift+tab", "shift+tab", "cmd+tab"]
+    private static let safeCombos: Set<String> = ["cmd+l", "cmd+t", "cmd+shift+t", "cmd+f", "cmd+c", "cmd+a", "cmd+z", "cmd+shift+z", "cmd+s", "cmd+n", "cmd+r", "cmd+[", "cmd+]", "cmd+=", "cmd+-", "ctrl+tab", "ctrl+shift+tab", "shift+tab", "cmd+tab"]
     private static let safeKeys: Set<String> = ["up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end"]
 
     private static func hit(_ pattern: String, _ text: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
     /// For the Words patterns: no case, no accents, one kind of apostrophe.
     private static func hitFolded(_ pattern: String, _ text: String) -> Bool { hit(pattern, Words.fold(text).replacingOccurrences(of: "’", with: "'")) }
     /// A label that asks first in any language.
-    static func risky(_ label: String) -> Bool { hit(risky, label) || hitFolded(riskyAbroad, label) }
+    /// A long list row is content, such as a mail called "Your order has shipped", so only a row that is short or starts with the word counts.
+    /// A "Format" menu only opens. A button with just that name may erase a disk.
+    static func risky(_ label: String, role: String = "button") -> Bool {
+        if role == "button", hit(#"(?i)^\s*format\s*(…|\.\.\.)?\s*$"#, label) { return true }
+        if role == "row", label.split(whereSeparator: \.isWhitespace).count > 3 {
+            return hit(#"^\W*"# + risky, label) || hitFolded(#"^\W*"# + riskyAbroad, label)
+        }
+        return hit(risky, label) || hitFolded(riskyAbroad, label)
+    }
     /// A label that runs or pastes something in a code app, in any language.
     static func runs(_ label: String) -> Bool { hit(runs, label) || hitFolded(runsAbroad, label) }
 
@@ -111,10 +119,10 @@ public enum Safety {
     /// The owner's own words ask to send: "send", "reply", "forward", or a request that starts with "text", "message" or "tell".
     /// "Write an email to Bob saying hi" does not: that ends at the filled draft. A send verb with "don't", "not", "never" or "no"
     /// up to four words before it, or "yet", "later", "tomorrow", "when" or "after" up to three words after it, does not count,
-    /// and neither does "send me a summary", which asks for something to come to the owner.
+    /// and neither do "send me a summary" and "tell me what Anna wrote", which ask for something to come to the owner.
     public static func askedToSend(_ words: String) -> Bool {
         let w = Router.key(Router.clean(words)).split(separator: " ").map { Words.fold(String($0)) }
-        if let first = w.first, ["text", "message", "dm", "tell", "imessage", "whatsapp"].contains(first) { return true }
+        if let first = w.first, ["text", "message", "dm", "tell", "imessage", "whatsapp"].contains(first), !(w.count > 1 && sendToMe.contains(w[1])) { return true }
         let verbs = sendVerbs, no = sendNo, wait = sendLater
         for (i, word) in w.enumerated() where verbs.contains(word) {
             // "can" only counts as a no in "can't", which splits into "can t".
@@ -135,7 +143,9 @@ public enum Safety {
     /// In Never ask mode a Send the owner did not ask for still asks, with who and what it goes to.
     public static func keepsQuestion(_ step: Step, target: Target?, focus: Target?, words: [String]) -> Bool {
         let sending: Bool = switch step {
-        case .click: target.map(sends) ?? false
+        case .click, .drag: target.map(sends) ?? false
+        // From a picture the AI's own name for the place counts as well.
+        case .point(_, _, let name): (target.map(sends) ?? false) || sends(Target(role: "button", label: name))
         case .key(let keys): keys == ["return"] && focus.map(body) == true
         default: false
         }
@@ -177,7 +187,7 @@ public enum Safety {
         case .click:
             guard let target else { return .deny("That control is gone.") }
             if target.label.isEmpty { return .confirm("Click a \(target.role) with no name?") }
-            let ask = risky(target.label) || (runsCode(bundle) && runs(target.label))
+            let ask = risky(target.label, role: target.role) || (runsCode(bundle) && runs(target.label))
             return ask ? .confirm("Click “\(shown(String(target.label.prefix(60))))”?") : .allow
         case .point(_, _, let name):
             // The AI chose the name from a picture, so what macOS knows about that place counts as well.
@@ -187,6 +197,11 @@ public enum Safety {
             let words = Set(Router.key(name).split(separator: " "))
             if words.isDisjoint(with: Router.key(target?.label ?? "").split(separator: " ")) { return .confirm("Click “\(shown(String(name.prefix(60))))”? Only the AI can name it, from the picture.") }
             return .allow
+        case .drag(_, let name):
+            // `target` is what it picks up or where it lets go: a drop on the Trash deletes, and in Finder every drag moves a file.
+            // A stroke on a canvas can be undone and asks nothing. One that works as a click gets the rules of `.point` too (`Stroke.isClick`).
+            let bad = [name, target?.label ?? ""].contains { risky($0) || (runsCode(bundle) && runs($0)) }
+            return bad || runsCode(bundle) || bundle == "com.apple.finder" ? .confirm("Drag “\(shown(String(name.prefix(60))))”?") : .allow
         case .type(_, let text):
             if (target ?? focus)?.role == "password" { return .deny("I never type into password fields.") }
             let plain = text.replacingOccurrences(of: #"\$\{?IFS\}?"#, with: " ", options: .regularExpression)

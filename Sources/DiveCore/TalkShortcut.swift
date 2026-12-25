@@ -140,7 +140,7 @@ public enum TalkShortcut: Equatable, Hashable, Sendable {
     /// Why this shortcut cannot be used, in one line. Nil when it can.
     public var refusal: String? {
         guard case .key(let code, let m, let label) = self else { return nil }
-        if code == 53 { return "Escape stops OsmoDive and answers No, so it cannot be the talk shortcut." }
+        if code == 53 { return "Escape stops Sthyra and answers No, so it cannot be the talk shortcut." }
         if Self.functionKeys[code] != nil { return nil }
         // The owner's label, and the same key on a US keyboard, so a Cyrillic or French layout gets the same answer.
         let labels = [label, Self.label(code, typed: nil)]
@@ -185,7 +185,7 @@ extension TalkShortcut.Single {
 
 /// Turns presses and releases of the talk shortcut into what to do. Times are seconds since the Mac started.
 public struct TalkPress: Sendable {
-    public enum Action: Equatable, Sendable { case none, start, stop, toggleHandsFree }
+    public enum Action: Equatable, Sendable { case none, start, stop, cancel, toggleHandsFree }
     /// `spent`: still held, but this press has done its work.
     enum State { case idle, talking, spent }
     private(set) var state = State.idle
@@ -211,6 +211,15 @@ public struct TalkPress: Sendable {
         return end(at: now)
     }
 
+    /// An ordinary key or a click came while the shortcut is a modifier alone: the owner types a sign such as é, or clicks with the
+    /// modifier held. That is no talk, and no half of a double tap.
+    public mutating func typed() -> Action {
+        tappedAt = -1
+        guard state == .talking else { return .none }
+        state = .spent
+        return .cancel
+    }
+
     /// Called a few times a second while held. Two looks in a row that find the keys up mean the release was lost.
     public mutating func look(held: Bool, at now: Double) -> Action {
         guard isDown else { return .none }
@@ -231,7 +240,7 @@ public struct TalkPress: Sendable {
     /// The keys are down from recording them. They start nothing until they were up once.
     public mutating func ignoreUntilUp() { state = .spent }
 
-    /// OsmoDive is about to press these same keys for a request.
+    /// Sthyra is about to press these same keys for a request.
     public mutating func ourOwnPress(at now: Double) { deafUntil = now + 0.3 }
 
     private mutating func end(at now: Double) -> Action {

@@ -93,9 +93,9 @@ private let cs = Spoken.language("cs"), de = Spoken.language("de"), en = Spoken.
 }
 
 @Test func namesAndCorrectionsInTheChosenLanguage() {
-    #expect(OpenTalk.direct("Osmo. Divé, otevři safari.") == "otevři safari.")
-    #expect(OpenTalk.direct("Osmo dajv, otevři Safari") == "otevři Safari")
-    #expect(OpenTalk.calls("Ahoj OsmoDive"))
+    #expect(OpenTalk.direct("Sthyra, otevři safari.") == "otevři safari.")
+    #expect(OpenTalk.direct("Hej Stira, otevři Safari") == "otevři Safari")
+    #expect(OpenTalk.calls("Ahoj Sthyra"))
     for c in ["Ne, ten druhý", "počkej, radši Safari", "Vlastně ne", "no, the other one"] { #expect(OpenTalk.corrects(c, words: cs), "\(c)") }
     #expect(OpenTalk.corrects("nein, lieber Chrome", words: de))
     #expect(!OpenTalk.corrects("Nejdřív otevři poštu", words: cs))
@@ -134,7 +134,8 @@ private let cs = Spoken.language("cs"), de = Spoken.language("de"), en = Spoken.
     #expect(SpeechLanguage.saved("en-GB").model == .v2)
     for id in ["cs-CZ", "sk-SK", "de-DE", "pl-PL", "nl-NL"] { #expect(SpeechLanguage.saved(id).model == .v3, "\(id)") }
     #expect(SpeechLanguage.saved("uk-UA") == .english, "a language with no safety words is not offered")
-    #expect(SpeechLanguage.all.allSatisfy { $0.model != nil })
+    // Telugu is the one language a speech service hears.
+    #expect(SpeechLanguage.all.filter(\.online).map(\.id) == ["te-IN"])
     #expect(Set(SpeechLanguage.all.map(\.id)).count == SpeechLanguage.all.count)
     #expect(SpeechLanguage.Model.v3.cacheFolder == "models--mlx-community--parakeet-tdt-0.6b-v3")
 }

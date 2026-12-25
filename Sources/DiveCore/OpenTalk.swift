@@ -21,23 +21,47 @@ public enum OpenTalk: Equatable, Sendable {
     public static func kind(_ text: String, words: Spoken = .current) -> OpenTalk {
         let k = plain(text)
         if k.isEmpty || words.fillers.contains(k) { return .ignore }
-        if words.offs.contains(k) { return .off }
-        return words.stops.contains(k) ? .stop : .request
+        if only(k, words.offs, words.polite) { return .off }
+        return only(k, words.stops, words.polite) ? .stop : .request
     }
 
-    /// How speech recognition writes the name. "Osmo drive" and "Ozmo dive" are the same word misheard.
-    /// Czech and Slovak speech can write it as it sounds: "Osmo dajv".
-    private static let name = #"(?i)^\s*(?:(?:hey|hi|okay|ok|ahoj|hallo|hej)[, ]+)?(?:(?:osmo|ozmo|asmo|osmos)[\s.,-]*(?:dive|divé|drive|dyve|dives|died|dajv|dajf|dejv)|dive)"#
+    /// Nothing but these phrases, said once or more, with polite words around them: "stop, stop!" and "okay, can you stop, please?".
+    private static func only(_ k: String, _ phrases: Set<String>, _ polite: Set<String>) -> Bool {
+        if phrases.contains(k) { return true }
+        let w = k.split(separator: " ").map(String.init)
+        guard w.count <= 8 else { return false }
+        // Every way to read the first `n` words as such phrases: whether one can, and whether a real one was among them.
+        var plain = [Bool](repeating: false, count: w.count + 1), real = plain
+        plain[0] = true
+        for from in w.indices where plain[from] || real[from] {
+            for to in (from + 1)...w.count {
+                let bit = w[from..<to].joined(separator: " ")
+                if phrases.contains(bit) { real[to] = true }
+                if polite.contains(bit) { plain[to] = plain[to] || plain[from]; real[to] = real[to] || real[from] }
+            }
+        }
+        return real[w.count]
+    }
+
+    /// How speech recognition writes the name. "Sthyra" is no English word, so it comes back as "Sthira", "Sphera", "Stira", "Sira"
+    /// or "Syrah", and "Hey Sthyra" in one breath as "PaySthira", "Hase Thera" or "Pace Fira". Ordinary words it turns into,
+    /// such as "Steel", count only when a comma sets them apart. First names like "Sarah" never do.
+    private static let name: String = {
+        let own = #"s(?:[tp]h?|[fvkcl])?(?:y|i|e|ee|ea|ai)r+ah?"#
+        let words = #"(?:stirr?|steer|steel|stirrup|spiral|sterile)(?=[,.!?:])"#
+        let oneBreath = #"(?:hey|hay|hase|haste|hayes|pays?|pace|ace|case|phase)\s*s?(?:th|ph|f)(?:y|i|e|eo)r+ah?"#
+        return #"(?i)^\s*(?:(?:(?:hey|hay|hi|okay|ok|ahoj|hallo|hej)[, ]+)?(?:"# + own + "|" + words + ")|" + oneBreath + ")"
+    }()
 
     /// Only the name, so the request comes next.
     public static func calls(_ text: String) -> Bool { text.range(of: name + #"[\s,.!?:]*$"#, options: .regularExpression) != nil }
 
-    /// The request after Dive's name. Then there is no doubt who the words are for.
+    /// Words said a moment after the name alone, as if the name had come with them. `direct` gives them back.
+    public static func named(_ text: String) -> String { "Sthyra, " + text }
+
+    /// The request after Sthyra's name. Then there is no doubt who the words are for.
     public static func direct(_ text: String) -> String? {
-        guard let r = text.range(of: name + #"\b[,.!?: ]+(?=\S)"#, options: .regularExpression) else { return nil }
-        let rest = String(text[r.upperBound...])
-        // "Dive into the report" is ordinary speech.
-        return rest.range(of: #"(?i)^(in|into|deep|deeper|bar|down)\b"#, options: .regularExpression) == nil ? rest : nil
+        text.range(of: name + #"\b[,.!?: ]+(?=\S)"#, options: .regularExpression).map { String(text[$0.upperBound...]) }
     }
 
     /// The owner means the thing under the pointer.

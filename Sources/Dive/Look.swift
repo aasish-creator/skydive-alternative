@@ -24,13 +24,23 @@ enum Look {
         }.prefix(14))
     }
 
+    /// Every window of one app, with its menus, sheets, popovers and panels. Places only.
+    @MainActor static func layers(_ pid: pid_t) -> [Place] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap { w in
+            guard w[kCGWindowOwnerPID as String] as? pid_t == pid, (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
+                  let bounds = w[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds) else { return nil }
+            return Place(app: "", rect: rect, pid: pid, id: w[kCGWindowNumber as String] as? Int ?? 0)
+        }
+    }
+
     @MainActor static func screens() -> [CGRect] {
         NSScreen.screens.compactMap { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID).map(CGDisplayBounds) }
     }
 
     /// One picture of a window with its app's open menus, or of the whole screen that window is on.
     static func take(_ pid: pid_t, _ window: CGRect, whole: Bool) async throws -> Glimpse {
-        guard allowed else { throw Miss("macOS does not allow pictures yet. The owner must switch on OsmoDive under Screen & System Audio Recording in System Settings, then reopen it.") }
+        guard allowed else { throw Miss("macOS does not allow pictures yet. The owner must switch on Sthyra under Screen & System Audio Recording in System Settings, then reopen it.") }
         let content: SCShareableContent
         do { content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) } catch { throw Miss("macOS did not give me a picture.") }
         let known = !window.isInfinite && !window.isEmpty

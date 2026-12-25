@@ -1,14 +1,14 @@
 import Foundation
 
 /// A speech-to-speech model from another company. The owner connects it with their own key.
-/// It hears the owner, talks back, and drives OsmoDive only through the tools in `VoiceTools`.
-/// `local` is OsmoDive's own speech on this Mac, the default.
+/// It hears the owner, talks back, and drives Sthyra only through the tools in `VoiceTools`.
+/// `local` is Sthyra's own speech on this Mac, the default.
 public enum VoiceProvider: String, Codable, CaseIterable, Sendable {
     case local, gemini, elevenlabs, openai
 
     public var title: String {
         switch self {
-        case .local: "OsmoDive (on this Mac)"
+        case .local: "Sthyra (on this Mac)"
         case .gemini: "Gemini Live"
         case .elevenlabs: "ElevenLabs Agents"
         case .openai: "OpenAI Realtime"
@@ -60,7 +60,7 @@ public struct VoiceChoice: Codable, Equatable, Sendable {
     public var provider: VoiceProvider
     /// Gemini and OpenAI: the model. Empty means the default.
     public var model: String
-    /// ElevenLabs: the agent the owner made with OsmoDive's tools.
+    /// ElevenLabs: the agent the owner made with Sthyra's tools.
     public var agent: String
 
     public init(_ provider: VoiceProvider = .local, model: String = "", agent: String = "") {
@@ -85,14 +85,14 @@ public struct VoiceChoice: Codable, Equatable, Sendable {
     }
 }
 
-/// How OsmoDive reaches each provider. Sources are in docs/VOICE.md.
+/// How Sthyra reaches each provider. Sources are in docs/VOICE.md.
 public enum VoiceWire {
     /// The request that opens the conversation. ElevenLabs with a key needs `signed` from `signedURLRequest` first.
     public static func socket(_ choice: VoiceChoice, key: String, signed: URL? = nil) throws -> URLRequest {
         try choice.check()
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         switch choice.provider {
-        case .local: throw VoiceError("OsmoDive's own speech needs no connection.")
+        case .local: throw VoiceError("Sthyra's own speech needs no connection.")
         case .openai:
             guard !key.isEmpty else { throw VoiceError("Paste your OpenAI API key first.") }
             var c = URLComponents(string: "wss://api.openai.com/v1/realtime")!
@@ -148,7 +148,7 @@ public enum VoiceWire {
     }
 }
 
-/// A tool the voice model asked OsmoDive to run.
+/// A tool the voice model asked Sthyra to run.
 public struct VoiceCall: Equatable, Sendable {
     public let id: String, name: String
     /// Text arguments only. Anything else is dropped.
@@ -208,7 +208,7 @@ public struct VoiceCodec: Sendable {
             return [json(["type": "session.update", "session": [
                 "type": "realtime", "instructions": instructions, "output_modalities": ["audio"], "tools": tools, "tool_choice": "auto",
                 "audio": [
-                    // The owner's words written down, so OsmoDive can check what they said against what the model asks for.
+                    // The owner's words written down, so Sthyra can check what they said against what the model asks for.
                     "input": ["format": ["type": "audio/pcm", "rate": 24000], "transcription": ["model": "gpt-realtime-whisper"],
                               "turn_detection": ["type": "semantic_vad", "create_response": true, "interrupt_response": true]],
                     "output": ["format": ["type": "audio/pcm", "rate": 24000]],
@@ -258,7 +258,7 @@ public struct VoiceCodec: Sendable {
 
     /// News the model did not ask for: a request that ended after its call returned. Only its number and outcome, never screen text.
     public mutating func note(_ id: Int, failed: Bool) -> [String] {
-        let text = "OsmoDive update: " + VoiceTools.update(id, failed: failed)
+        let text = "Sthyra update: " + VoiceTools.update(id, failed: failed)
         switch provider {
         case .local: return []
         case .openai:
@@ -356,7 +356,7 @@ public struct VoiceCodec: Sendable {
             let output = m["agent_output_audio_format"], input = m["user_input_audio_format"]
             // u-law would need another converter. PCM is the default.
             if output != nil && rate(output) == nil || input != nil && rate(input) == nil {
-                return ([.problem("Set the agent's audio to PCM in ElevenLabs. OsmoDive cannot play u-law.")], [])
+                return ([.problem("Set the agent's audio to PCM in ElevenLabs. Sthyra cannot play u-law.")], [])
             }
             outputRate = rate(output) ?? outputRate; inputRate = rate(input) ?? inputRate
             return ([.ready], [json(["type": "contextual_update", "text": VoiceTools.instructions])])

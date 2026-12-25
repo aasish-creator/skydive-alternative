@@ -1,10 +1,10 @@
-# OsmoDive for Windows (early)
+# Sthyra for Windows (early)
 
-OsmoDive is a Mac app first. This folder holds the Windows version, which is newer and does less.
+Sthyra is a Mac app first. This folder holds the Windows version, which is newer and does less.
 
-- `src/OsmoDive.Core`: the shared rules ported from the Mac (steps, the router, safety, prompts, the Claude session). It has its own tests.
-- `src/OsmoDive.App`: the Windows app (WPF). It reads the screen with UI Automation and acts with real mouse and keyboard input.
-- `tests/OsmoDive.WindowsCheck`: a functional check on a real Windows desktop, run in CI after the smoke test (`ci/smoke.ps1`). Through the app's own code it opens Notepad, reads it, types and presses keys (and checks a held modifier never leaks), then installs Parakeet and Whisper and turns a spoken test sentence into text. It prints PASS or FAIL per check with timings and exits non-zero on a failure. Output: the `check` folder of the smoke artifact.
+- `src/Sthyra.Core`: the shared rules ported from the Mac (steps, the router, safety, prompts, the Claude session). It has its own tests.
+- `src/Sthyra.App`: the Windows app (WPF). It reads the screen with UI Automation and acts with real mouse and keyboard input.
+- `tests/Sthyra.WindowsCheck`: a functional check on a real Windows desktop, run in CI after the smoke test (`ci/smoke.ps1`). Through the app's own code it opens Notepad, reads it, types and presses keys (and checks a held modifier never leaks), then installs Parakeet and Whisper and turns a spoken test sentence into text. It prints PASS or FAIL per check with timings and exits non-zero on a failure. Output: the `check` folder of the smoke artifact.
 
 ## What works
 
@@ -16,9 +16,9 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 - Ask before risky steps (the default), or Never ask. Password fields and dangerous commands are refused in both.
 - Any click or key press by you stops it. So does saying stop, locking the PC, or sleep.
 - A pill at the bottom of the screen shows what it does. It stays on one screen for a whole request and is left out of screenshots and screen recordings.
-- Problems are written to `%LOCALAPPDATA%\OsmoDive\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
+- Problems are written to `%LOCALAPPDATA%\Sthyra\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
 - Timings of each request (speech, screen reads, Claude, first action), never your words, are written to `timings.jsonl` in the same folder.
-- Anonymous usage data (timings, errors, which features are used) goes to PostHog, on by default. Never your words, speech, screen, app names or files. Turn it off in settings under "Share anonymous usage data", or set `OSMODIVE_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. The welcome window says so in one line. Every event and property is listed in the main README under [Privacy and analytics](../README.md#privacy-and-analytics). The queue and the random install ID live in `%LOCALAPPDATA%\OsmoDive\analytics`. CI runs set `OSMODIVE_NO_ANALYTICS=1`.
+- It sends no usage data. A build with a PostHog key of its own could; see "Privacy and analytics" in the main README.
 
 ## What comes later
 
@@ -28,27 +28,19 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 - Hands-free listening, room voices, and "only after its name".
 - Local models, ChatGPT and API keys. For now only the Claude plan works.
 
-Apps that run as administrator are out of reach: Windows blocks a normal app from controlling them, and OsmoDive says so.
+Apps that run as administrator are out of reach: Windows blocks a normal app from controlling them, and Sthyra says so.
 
 ## Install and update
 
-Download `OsmoDive-win-x64.zip` (most PCs) or `OsmoDive-win-arm64.zip` (Snapdragon and other ARM PCs) from the [releases page](https://github.com/shreyvaughn/osmodive/releases), unpack it into a folder you can write to, such as `%LOCALAPPDATA%\Programs\OsmoDive`, and run `OsmoDive.exe`.
+Sthyra has no Windows releases yet: build it as below and unpack the output into a folder you can write to, such as `%LOCALAPPDATA%\Programs\Sthyra`. It does not look for updates. The code for that is there but switched off (`Checks` in `src/Sthyra.Core/Updates.cs`), because it would fetch the releases of OsmoDive, the project Sthyra is based on.
 
-OsmoDive asks GitHub for the newest release when it starts and once a day, with no sign-in and nothing about you. When a newer one is out, the tray menu and settings show "Update available" with an Update button. Update:
-
-1. Downloads the zip for this PC and checks its name, size and the SHA-256 GitHub lists for it.
-2. Unpacks it into `%LOCALAPPDATA%\OsmoDive\update\staging`.
-3. Starts `Update.cmd` and quits. The helper waits for OsmoDive to close, copies the new files over the old ones and starts OsmoDive again.
-
-If a step fails, or the folder cannot be written (such as under Program Files), the releases page opens instead. Your settings and speech models live in `%APPDATA%` and `%LOCALAPPDATA%`, so an update keeps them. To switch the checks off, untick "Check for updates once a day" in settings.
-
-Copies built before v0.6.0 have no update check: download the zip once by hand.
+Since it got the name Sthyra, this version has not been built or tested.
 
 ## Requirements
 
 - Windows 10 version 2004 or later, or Windows 11. x64 or ARM64.
 - .NET 10 Desktop Runtime, 10.0.16 or later: https://dotnet.microsoft.com/download/dotnet/10.0
-- Claude Code for Windows, signed in. In PowerShell run `irm https://claude.ai/install.ps1 | iex`, then run `claude` once and sign in. OsmoDive also finds a WinGet install, and an npm install when its package holds the native `claude.exe`. It never runs `claude.cmd`. Claude Code may need Git for Windows; OsmoDive passes the usual Git Bash path to it.
+- Claude Code for Windows, signed in. In PowerShell run `irm https://claude.ai/install.ps1 | iex`, then run `claude` once and sign in. Sthyra also finds a WinGet install, and an npm install when its package holds the native `claude.exe`. It never runs `claude.cmd`. Claude Code may need Git for Windows; Sthyra passes the usual Git Bash path to it.
 - A microphone that desktop apps may use (Windows Settings, Privacy, Microphone).
 - Speech: Parakeet is the default (about 482 MB). It runs on the PC and is set up from the welcome window or settings. Whisper is optional and a smaller download. The talk key never downloads anything.
 
@@ -60,39 +52,39 @@ Needs the .NET 10 SDK pinned in `global.json`. It builds on a Mac too, but only 
 cd windows
 dotnet build -c Release
 dotnet test -c Release
-dotnet publish src/OsmoDive.App -c Release -r win-x64 --self-contained false -o out/win-x64
-dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained false -o out/win-arm64
+dotnet publish src/Sthyra.App -c Release -r win-x64 --self-contained false -o out/win-x64
+dotnet publish src/Sthyra.App -c Release -r win-arm64 --self-contained false -o out/win-arm64
 ```
 
-Run `OsmoDive.exe` from the output folder. It lives in the notification area.
+Run `Sthyra.exe` from the output folder. It lives in the notification area.
 
 The version comes from the `VERSION` file at the top of the repository. CI zips both outputs, runs the update swap for real (`ci/update-swap.ps1`) and, on `main`, publishes a release when `VERSION` has no tag yet.
 
-The functional check runs on Windows only and takes over the keyboard for a minute. It downloads the speech models into `%LOCALAPPDATA%\OsmoDive\models` (skip them with `--no-speech` or `--no-whisper`):
+The functional check runs on Windows only and takes over the keyboard for a minute. It downloads the speech models into `%LOCALAPPDATA%\Sthyra\models` (skip them with `--no-speech` or `--no-whisper`):
 
 ```
-dotnet publish tests/OsmoDive.WindowsCheck -c Release -r win-x64 --self-contained false -o out/check-bin
-out/check-bin/OsmoDive.WindowsCheck.exe --out out/check
+dotnet publish tests/Sthyra.WindowsCheck -c Release -r win-x64 --self-contained false -o out/check-bin
+out/check-bin/Sthyra.WindowsCheck.exe --out out/check
 ```
 
 ## Manual test checklist
 
 Use a Windows PC, or a Windows 11 ARM VM in Parallels or UTM. Check each one:
 
-1. Start OsmoDive for the first time. The tray icon shows and the dark welcome window opens. It says "Claude Code for Windows, signed in" and finds the microphone.
-2. In the welcome window press Set up Parakeet speech. Watch the download, check, unpack and load stages until it says "Parakeet speech is on.", then press Done. Cancel and press it again: the download resumes. Start OsmoDive again: no welcome window.
+1. Start Sthyra for the first time. The tray icon shows and the dark welcome window opens. It says "Claude Code for Windows, signed in" and finds the microphone.
+2. In the welcome window press Set up Parakeet speech. Watch the download, check, unpack and load stages until it says "Parakeet speech is on.", then press Done. Cancel and press it again: the download resumes. Start Sthyra again: no welcome window.
 3. Hold right Ctrl, say "open notepad", let go. Notepad opens.
-4. Say "type hello from OsmoDive". The text appears in Notepad.
+4. Say "type hello from Sthyra". The text appears in Notepad.
 5. Open Settings, then say "click Bluetooth and devices". It clicks the control with that name.
 6. In a long web page, say "scroll down". The page moves.
 7. In an email or chat, ask it to send a message. It asks first; press No. Nothing is sent.
 8. Start a longer request, then click anywhere. It stops and the pill says Stopped. A click on the taskbar does not stop it.
 9. Press Ctrl+Alt+Space, type "open calculator", press Enter. Calculator opens. Do the same from the tray menu.
 10. Start a request, then lock the PC with Win+L. After unlock nothing is running.
-11. Open an app as administrator and ask OsmoDive to use it. It says Windows blocks it.
+11. Open an app as administrator and ask Sthyra to use it. It says Windows blocks it.
 12. Take a screenshot while the pill shows. The pill is not in it.
 13. With Notepad in front, press right Ctrl+C quickly. No pill shows and nothing is recorded.
 14. Hold right Ctrl while a request is typing. Typing waits until you let go and never sends Ctrl+ keys.
-15. Start OsmoDive a second time. The settings of the running one come to the front.
+15. Start Sthyra a second time. The settings of the running one come to the front.
 16. Choose right Alt as the talk key, talk with it in Notepad. The menu bar does not open.
 17. Open the tray menu, Open logs. The folder with `app.log` opens.

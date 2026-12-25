@@ -1,6 +1,6 @@
 import Foundation
 
-/// Spoken replies: when OsmoDive says its short answers out loud, in which voice, and how fast.
+/// Spoken replies: when Sthyra says its short answers out loud, in which voice, and how fast.
 /// Pure: no audio and no network, so every rule here has a test.
 /// The connected speech-to-speech conversation (VoiceLink) has its own voice and does not use this.
 public struct SpokenReplies: Codable, Equatable, Sendable {
@@ -51,7 +51,7 @@ public struct SpokenReplies: Codable, Equatable, Sendable {
 
     public static let key = "spokenReplies"
 
-    /// A missing or unreadable value gives the default, so one bad value never silences OsmoDive.
+    /// A missing or unreadable value gives the default, so one bad value never silences Sthyra.
     public static func decode(_ data: Data?) -> SpokenReplies {
         data.flatMap { try? JSONDecoder().decode(SpokenReplies.self, from: $0) } ?? SpokenReplies()
     }
@@ -67,7 +67,7 @@ public struct SpokenReplies: Codable, Equatable, Sendable {
     }
 }
 
-/// What OsmoDive says while it works. Fixed lines, so they cost no model turn, take no time and never slow a step.
+/// What Sthyra says while it works. Fixed lines, so they cost no model turn, take no time and never slow a step.
 /// They say that work goes on, never that something is done.
 public enum ProgressLine {
     /// Seconds after the end of talk. A request that acts before the first one stays silent then.
@@ -91,6 +91,7 @@ public enum ProgressLine {
         case "nl": return first ? "Ik ben ermee bezig." : "Ik ben er nog mee bezig."
         case "pl": return first ? "Już się tym zajmuję." : "Nadal nad tym pracuję."
         case "pt": return first ? "Estou tratando disso." : "Ainda estou trabalhando nisso."
+        case "te": return first ? "చేస్తున్నాను." : "ఇంకా చేస్తున్నాను."
         default:
             guard first else { return "Still working on it." }
             let words = Set(request.lowercased().split { !$0.isLetter }.map(String.init))
@@ -108,13 +109,16 @@ public enum SpokenVoice: Codable, Equatable, Sendable {
     case elevenlabs(voice: String)
     /// A server with the OpenAI speech format, such as Kokoro on this Mac or OpenRouter.
     case server(address: String, model: String, voice: String)
+    /// A Sarvam voice, for Telugu mixed with English. The key is the one Listening uses.
+    case sarvam(voice: String)
 
-    public enum Kind: String, CaseIterable, Sendable { case system, elevenlabs, server }
+    public enum Kind: String, CaseIterable, Sendable { case system, elevenlabs, server, sarvam }
     public var kind: Kind {
         switch self {
         case .system: .system
         case .elevenlabs: .elevenlabs
         case .server: .server
+        case .sarvam: .sarvam
         }
     }
 
@@ -122,16 +126,17 @@ public enum SpokenVoice: Codable, Equatable, Sendable {
     public var sendsText: Bool {
         switch self {
         case .system: false
-        case .elevenlabs: true
+        case .elevenlabs, .sarvam: true
         case .server(let address, _, _): !SpokenWire.isThisMac(address)
         }
     }
 
-    /// Who gets the text, in a sentence such as "The text OsmoDive speaks goes to ElevenLabs."
+    /// Who gets the text, in a sentence such as "The text Sthyra speaks goes to ElevenLabs."
     public var company: String {
         switch self {
         case .system: ""
         case .elevenlabs: "ElevenLabs"
+        case .sarvam: "Sarvam"
         case .server(let address, _, _): URL(string: address.trimmingCharacters(in: .whitespaces))?.host ?? "that server"
         }
     }
@@ -241,6 +246,7 @@ public enum VoiceRanking {
         case "nl": "Hallo, zo klinken mijn antwoorden."
         case "pl": "Cześć, tak brzmią moje odpowiedzi."
         case "pt": "Olá, é assim que soam as minhas respostas."
+        case "te": "హాయ్, నా replies ఇలా వినిపిస్తాయి."
         default: "Hi, this is how my replies sound."
         }
     }
@@ -269,6 +275,36 @@ public enum SpokenWire {
     /// Both kinds send 24 kHz, 16-bit, mono PCM.
     public static let rate = 24000
     public static let elevenModel = "eleven_flash_v2_5"
+    /// Flash v2.5 does not speak Telugu. This one does, at the same price.
+    public static let elevenTelugu = "eleven_v4_turbo"
+    public static func elevenModel(_ language: String) -> String { VoiceRanking.code(language) == "te" ? elevenTelugu : elevenModel }
+
+    public static let sarvamHost = HearingService.sarvam.host
+    /// Sarvam's Telugu voices, from its docs. The first is the default.
+    public static let sarvamVoices = [CloudVoice(id: "kavitha_te_conversation", name: "Kavitha"), CloudVoice(id: "pooja_te_conversation", name: "Pooja"),
+                                      CloudVoice(id: "tarun_te_narration", name: "Tarun")]
+
+    /// Sarvam answers with JSON that holds WAV sound.
+    public static func sarvam(text: String, voice: String, language: String, speed: Double, key: String) throws -> URLRequest {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw VoiceError("Paste your Sarvam API key first.") }
+        guard VoiceRanking.code(language) == "te" else { throw VoiceError("The Sarvam voices speak Telugu. Pick another voice for this language.") }
+        guard plain(voice) else { throw VoiceError("Choose a Sarvam voice.") }
+        var r = URLRequest(url: URL(string: "https://\(sarvamHost)/text-to-speech")!)
+        r.httpMethod = "POST"
+        r.setValue(key, forHTTPHeaderField: "api-subscription-key")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = ["text": cap(text), "language_code": "te-IN", "speaker": voice, "model": "bulbul:v4-flash", "pace": speed, "speech_sample_rate": rate, "output_audio_codec": "wav"]
+        r.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        return r
+    }
+
+    /// The WAV sound in Sarvam's answer.
+    public static func sarvamSound(_ data: Data) -> Data? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let list = obj["audios"] as? [String] else { return nil }
+        let sound = list.compactMap { Data(base64Encoded: $0) }
+        return sound.first.map { first in sound.dropFirst().reduce(first) { $0 + $1.dropFirst(min(44, $1.count)) } }
+    }
     /// Replies are short. A longer text is cut at a word, so a runaway answer cannot cost much.
     public static let most = 600
     /// No sound by then: the Mac voice says the line instead.
@@ -300,7 +336,7 @@ public enum SpokenWire {
 
     static func plain(_ s: String) -> Bool { s.range(of: #"^[A-Za-z0-9._\-]{1,120}$"#, options: .regularExpression) != nil }
 
-    public static func elevenLabs(text: String, voice: String, key: String) throws -> URLRequest {
+    public static func elevenLabs(text: String, voice: String, key: String, language: String = "en") throws -> URLRequest {
         let voice = voice.trimmingCharacters(in: .whitespacesAndNewlines), key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard plain(voice) else { throw VoiceError("Choose an ElevenLabs voice or paste its voice ID.") }
         guard !key.isEmpty else { throw VoiceError("Paste your ElevenLabs API key first.") }
@@ -310,7 +346,7 @@ public enum SpokenWire {
         r.httpMethod = "POST"
         r.setValue(key, forHTTPHeaderField: "xi-api-key")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        r.httpBody = try JSONSerialization.data(withJSONObject: ["text": cap(text), "model_id": elevenModel], options: [.sortedKeys])
+        r.httpBody = try JSONSerialization.data(withJSONObject: ["text": cap(text), "model_id": elevenModel(language)], options: [.sortedKeys])
         return r
     }
 
@@ -365,7 +401,7 @@ public enum SpokenWire {
         }
     }
 
-    /// Why an answer is not sound, in OsmoDive's words, or nil when it is.
+    /// Why an answer is not sound, in Sthyra's words, or nil when it is.
     /// The server's own text is shown only scrubbed of the key and addresses, and short.
     public static func problem(status: Int, contentType: String?, body: Data, company: String, key: String?) -> String? {
         let type = (contentType ?? "").lowercased()

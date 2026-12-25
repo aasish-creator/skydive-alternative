@@ -101,7 +101,7 @@ private func b64(_ bytes: [UInt8]) -> String { Data(bytes).base64EncodedString()
     // Updates carry the number and outcome only, never screen text, and never as a system message.
     let note = obj(c.note(4, failed: false)[0])["item"] as! [String: Any]
     #expect(note["role"] as? String == "user")
-    #expect(((note["content"] as! [[String: Any]])[0]["text"] as? String) == "OsmoDive update: Request #4 finished.")
+    #expect(((note["content"] as! [[String: Any]])[0]["text"] as? String) == "Sthyra update: Request #4 finished.")
 }
 
 @Test func geminiMessages() throws {
@@ -137,7 +137,7 @@ private func b64(_ bytes: [UInt8]) -> String { Data(bytes).base64EncodedString()
     #expect(fr["id"] as? String == "f1" && fr["name"] as? String == "do" && (fr["response"] as! [String: Any])["result"] as? String == "done")
     let refused = obj(c.result(VoiceCall(id: "f3", name: "do"), "no", failed: true)[0])["toolResponse"] as! [String: Any]
     #expect(((refused["functionResponses"] as! [[String: Any]])[0]["response"] as! [String: Any])["error"] as? String == "no")
-    #expect((obj(c.note(2, failed: true)[0])["realtimeInput"] as! [String: Any])["text"] as? String == "OsmoDive update: Request #2 did not finish.")
+    #expect((obj(c.note(2, failed: true)[0])["realtimeInput"] as! [String: Any])["text"] as? String == "Sthyra update: Request #2 did not finish.")
 }
 
 @Test func elevenLabsMessages() throws {
@@ -300,7 +300,7 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
 @Test func voiceGateNeverAnswersQuestions() {
     var g = VoiceGate()
     g.heard("yes send it", final: true, at: 0)
-    // OsmoDive waits for a Yes: only the owner's click answers it.
+    // Sthyra waits for a Yes: only the owner's click answers it.
     if case .refuse(let why) = g.decide(doCall("send it"), question: "Click “Send”?", running: 1, at: 1) {
         #expect(why.contains("click"))
     } else { Issue.record("a request ran while a question was open") }
@@ -415,7 +415,7 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
     var g = VoiceGate()
     g.heard("read my emails", final: true, at: 0)
     #expect(g.decide(doCall("read the email"), question: nil, running: 0, at: 1) == .start(request: "read the email", owner: "read my emails"))
-    // A verb the owner never said, even one OsmoDive does not know, is refused.
+    // A verb the owner never said, even one Sthyra does not know, is refused.
     var u = VoiceGate()
     u.heard("show my bank balance", final: true, at: 0)
     #expect(refused(u.decide(doCall("wire my bank balance"), question: nil, running: 0, at: 1)))
@@ -530,7 +530,7 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
 }
 
 @Test func voiceNeverStopsOrTakesOverOwnerWork() {
-    for words in ["stop", "osmodive stop", "cancel that", "actually use Safari instead", "no, the other one", "stop listening"] {
+    for words in ["stop", "sthyra stop", "cancel that", "actually use Safari instead", "no, the other one", "stop listening"] {
         var g = VoiceGate()
         g.heard(words, final: true, at: 0)
         #expect(refused(g.decide(doCall(words), question: nil, running: 1, at: 0)), "\(words)")

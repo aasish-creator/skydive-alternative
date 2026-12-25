@@ -5,12 +5,19 @@ import SwiftUI
 
 /// API keys live in the login keychain, one per server.
 enum KeyStore {
-    private static func query(_ server: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "OsmoDive AI key", kSecAttrAccount as String: server]
+    private static let service = "Sthyra AI key"
+    /// The name keys were saved under before this app was called Sthyra. They are still read, so nobody pastes a key twice.
+    private static let earlier = "OsmoDive AI key"
+
+    private static func query(_ server: String, _ service: String = service) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: server]
     }
     static func read(_ server: String?) -> String? {
         guard let server else { return nil }
-        var q = query(server), out: CFTypeRef?
+        return find(query(server)) ?? find(query(server, earlier))
+    }
+    private static func find(_ query: [String: Any]) -> String? {
+        var q = query, out: CFTypeRef?
         q[kSecReturnData as String] = true
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
         return String(data: data, encoding: .utf8)
@@ -82,29 +89,39 @@ struct ModelPicker<M: DiveModel>: View {
         }
     }
 
-    /// The saved name stays in the list even when it is not one of the usual ones.
-    private func claudeModels(_ names: [(String, String)], _ current: String) -> [(String, String)] {
-        names.contains { $0.0 == current } || current.isEmpty ? names : names + [(current, current)]
-    }
     private var presets: [(name: String, kind: ModelChoice.Kind, address: String)] { ModelChoice.presets.filter { $0.kind == draft.kind } }
 
-    /// `kind` is the connection whose state shows on the row; the Claude API key row shows none.
-    private struct Provider { let lane: Lane, kind: ModelChoice.Kind?, title: String, detail: String, symbol: String, tint: Color, beta: Bool }
+    /// `kind` is the connection whose state shows on the tile; the Claude API key tile shows none.
+    private struct Provider { let lane: Lane, kind: ModelChoice.Kind?, title: String, detail: String, symbol: String, beta: Bool }
     private let providers = [
-        Provider(lane: .claude, kind: .claude, title: "Claude plan", detail: "Uses your Claude Code login", symbol: "sparkle", tint: Color(red: 0.85, green: 0.47, blue: 0.34), beta: false),
-        Provider(lane: .claudeKey, kind: nil, title: "Claude API key (fast)", detail: "Anthropic directly, billed per token", symbol: "bolt.fill", tint: Color(red: 0.85, green: 0.47, blue: 0.34), beta: false),
-        Provider(lane: .chatgpt, kind: .chatgpt, title: "ChatGPT plan", detail: "Uses your Codex login", symbol: "bubble.left.fill", tint: Color(red: 0.06, green: 0.64, blue: 0.5), beta: true),
-        Provider(lane: .local, kind: .local, title: "Local model", detail: "Ollama or LM Studio on this Mac", symbol: "desktopcomputer", tint: .gray, beta: true),
-        Provider(lane: .api, kind: .api, title: "API key", detail: "OpenAI, OpenRouter, Gemini or another server", symbol: "key.fill", tint: .purple, beta: true),
+        Provider(lane: .claude, kind: .claude, title: "Claude plan", detail: "Your Claude Code login", symbol: "sparkle", beta: false),
+        Provider(lane: .claudeKey, kind: nil, title: "Claude API key", detail: "Fast, billed per token", symbol: "bolt.fill", beta: false),
+        Provider(lane: .chatgpt, kind: .chatgpt, title: "ChatGPT plan", detail: "Your Codex login", symbol: "bubble.left.fill", beta: true),
+        Provider(lane: .local, kind: .local, title: "Local model", detail: "Ollama or LM Studio", symbol: "desktopcomputer", beta: true),
+        Provider(lane: .api, kind: .api, title: "Other API key", detail: "OpenAI, Gemini and more", symbol: "key.fill", beta: true),
     ]
+
+    /// Picks a Claude model for one lane. Empty stands for Sthyra's own choice, so a plan follows it in later versions.
+    private func claude(_ lane: WritableKeyPath<ModelChoice, String>, _ standard: ClaudeModel) -> Binding<String> {
+        Binding(get: { let id = draft[keyPath: lane].trimmed; return id.isEmpty ? standard.id : id }, set: { id in
+            let before = draft
+            draft[keyPath: lane] = draft.kind == .claude && id == standard.id ? "" : id
+            // Claude already answers, so another Claude model needs no second click.
+            if live, draft != before, key.isEmpty, before == engine.ai { use() }
+        })
+    }
+
+    @ViewBuilder private var claudeLanes: some View {
+        ModelCards(title: "Everyday requests", note: "Answers almost everything you say.", choice: claude(\.model, .quick), standard: .quick)
+        ModelCards(title: "Hard requests", note: "Takes over long or unclear jobs. It thinks first, so it is slower.", choice: claude(\.strong, .hard), standard: .hard)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
-            SettingsSection("Provider") {
-                ForEach(Array(providers.enumerated()), id: \.element.lane) { n, p in
-                    if n > 0 { RowDivider() }
-                    providerRow(p)
-                }
+            VStack(alignment: .leading, spacing: Space.s + 2) {
+                SectionTitle("Provider")
+                HStack(alignment: .top, spacing: Space.s + 2) { ForEach(providers, id: \.lane, content: tile) }
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let problem = engine.aiProblem, draft == engine.ai {
                 Notice(text: problem)
@@ -114,63 +131,35 @@ struct ModelPicker<M: DiveModel>: View {
                     if let script = Connections.setupScript(draft.kind) { setUp(script) }
                 }
             }
-            SettingsSection {
-                SettingRow("Set up another AI", symbol: "doc.on.clipboard", tint: .blue, detail: "Copy a prompt for Claude Code, Codex or any AI. It walks you through.") {
-                    Button(form.copied ? "Copied" : "Copy Setup Prompt") { copyPrompt() }.controlSize(.small)
-                        .accessibilityHint("Copies a setup prompt to paste into your own AI")
-                }
-            }
             if draft.kind == .chatgpt {
                 SettingsSection("Model") {
-                    field("Model") { TextField("Model", text: $form.draft.model, prompt: Text("Codex default")); models }
+                    field("Model") { Field("Model", text: $form.draft.model, hint: "Codex default"); models }
                     if !found.main.isEmpty {
-                        RowDivider()
+                        RowDivider(icon: false)
                         field("Recommended") { chips(found.main) }
                     }
                     if !found.other.isEmpty {
-                        RowDivider()
+                        RowDivider(icon: false)
                         field("Other models") {
                             VStack(alignment: .leading, spacing: 6) {
                                 chips(found.other)
-                                Text("They work, but may be slower.").font(.rowDetail).foregroundStyle(.secondary)
+                                Text("They work, but may be slower.").font(.rowDetail).foregroundStyle(Color.quiet)
                             }
                         }
                     }
-                    RowDivider()
-                    field("Hard requests") { TextField("Stronger model", text: $form.draft.strong, prompt: Text("Optional stronger model")) }
+                    RowDivider(icon: false)
+                    field("Hard requests") { Field("Stronger model", text: $form.draft.strong, hint: "Optional stronger model") }
                 }
                 if let slow = found.note(for: draft.model) ?? found.note(for: draft.strong) {
-                    Label(slow, systemImage: "tortoise.fill").font(.rowDetail).foregroundStyle(.orange).padding(.leading, Space.xs)
+                    Label(slow, systemImage: "tortoise.fill").font(.rowDetail).foregroundStyle(Color.warn).padding(.leading, Space.l)
                 }
             }
-            if draft.kind == .claude {
-                SettingsSection("Model") {
-                    field("Quick model") {
-                        Picker("Quick model", selection: $form.draft.model) {
-                            ForEach(claudeModels([("", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5 (less exact)")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
-                        }
-                        .labelsHidden()
-                    }
-                }
-            }
+            if draft.kind == .claude { claudeLanes }
             if draft.isClaudeKey {
-                SettingsSection("Model", footer: "Talks to Anthropic directly and is billed per token to your Anthropic account, not your Claude plan. Keeps a cache warm: one small cache write when OsmoDive starts or you switch to it. After that only your requests cost. The key is kept in your login keychain.") {
-                    field("Model") {
-                        Picker("Model", selection: $form.draft.model) {
-                            ForEach(claudeModels([("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5 (less exact)")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
-                        }
-                        .labelsHidden()
-                    }
-                    RowDivider()
-                    field("Hard requests") {
-                        Picker("Hard requests", selection: $form.draft.strong) {
-                            ForEach(claudeModels([("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.strong), id: \.0) { Text($0.1).tag($0.0) }
-                        }
-                        .labelsHidden()
-                    }
-                    RowDivider()
+                claudeLanes
+                SettingsSection("Key", footer: "Talks to Anthropic directly and is billed per token to your Anthropic account, not your Claude plan. Keeps a cache warm: one small cache write when Sthyra starts or you switch to it. After that only your requests cost. The key is kept in your login keychain.") {
                     field("API key") {
-                        SecureField("Anthropic API key", text: $form.key, prompt: Text("Empty keeps the saved key"))
+                        Field("Anthropic API key", secret: $form.key, hint: "Empty keeps the saved key")
                         Button("Paste") { paste() }.fixedSize().accessibilityHint("Fills the key from the clipboard")
                         Button("Test") { test() }.fixedSize().disabled(form.checking).accessibilityHint("Checks the key with a free call")
                     }
@@ -180,18 +169,18 @@ struct ModelPicker<M: DiveModel>: View {
             if serves {
                 SettingsSection("Server", footer: draft.kind == .api ? "The key is kept in your login keychain, saved for this server only." : nil) {
                     field("Address") {
-                        TextField("Server address", text: $form.draft.address, prompt: Text("https://…"))
-                        Menu { ForEach(presets, id: \.name) { p in Button(p.name) { draft.address = p.address } } } label: { Text("Presets") }
-                            .fixedSize().accessibilityLabel("Server presets")
+                        Field("Server address", text: $form.draft.address, hint: "https://…")
+                        SoftMenu("Presets") { ForEach(presets, id: \.name) { p in Button(p.name) { draft.address = p.address } } }
+                            .accessibilityLabel("Server presets")
                     }
-                    RowDivider()
-                    field("Model") { TextField("Model", text: $form.draft.model, prompt: Text("Model name")); models }
-                    RowDivider()
-                    field("Hard requests") { TextField("Stronger model", text: $form.draft.strong, prompt: Text("Optional stronger model")) }
+                    RowDivider(icon: false)
+                    field("Model") { Field("Model", text: $form.draft.model, hint: "Model name"); models }
+                    RowDivider(icon: false)
+                    field("Hard requests") { Field("Stronger model", text: $form.draft.strong, hint: "Optional stronger model") }
                     if draft.kind == .api {
-                        RowDivider()
+                        RowDivider(icon: false)
                         field("API key") {
-                            SecureField("API key", text: $form.key, prompt: Text("Empty keeps the saved key"))
+                            Field("API key", secret: $form.key, hint: "Empty keeps the saved key")
                             Button("Paste") { paste() }.fixedSize().accessibilityHint("Fills the key from the clipboard")
                             Button("Test") { test() }.fixedSize().disabled(form.checking).accessibilityHint("Checks the key with a free call")
                         }
@@ -201,18 +190,24 @@ struct ModelPicker<M: DiveModel>: View {
             }
             HStack(spacing: Space.m) {
                 if !message.isEmpty {
-                    Text(message).font(.rowDetail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(message).font(.rowDetail).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 if draft != engine.ai || !key.isEmpty {
-                    Button("Use This AI") { use() }.buttonStyle(.borderedProminent).tint(.dive).controlSize(.large)
+                    Button("Use This AI") { use() }.buttonStyle(MainButton()).controlSize(.large)
                 } else {
-                    Label("In use", systemImage: "checkmark.circle.fill").font(.rowTitle).foregroundStyle(.green)
+                    Label("In use", systemImage: "checkmark.circle.fill").font(.rowTitle).foregroundStyle(Color.good)
+                }
+            }
+            .padding(.horizontal, Space.l)
+            SettingsSection {
+                SettingRow("Set up another AI", symbol: "doc.on.clipboard", detail: "Copy a prompt for Claude Code, Codex or any AI. It walks you through.") {
+                    Button(form.copied ? "Copied" : "Copy Setup Prompt") { copyPrompt() }
+                        .accessibilityHint("Copies a setup prompt to paste into your own AI")
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .textFieldStyle(.roundedBorder)
         // A key typed for one server must not go to another.
         .onChange(of: draft.address) { _ in key = ""; found = ModelList(); form.check = nil }
         .onChange(of: form.key) { _ in form.check = nil }
@@ -233,45 +228,44 @@ struct ModelPicker<M: DiveModel>: View {
         }
     }
 
-    private func providerRow(_ p: Provider) -> some View {
+    private func tile(_ p: Provider) -> some View {
         let chosen = lane.wrappedValue == p.lane
         return Button { if !chosen { pick(p.lane) } } label: {
-            SettingRow(p.title, symbol: p.symbol, tint: p.tint, detail: p.detail, badge: p.beta ? "Beta" : nil) {
-                HStack(spacing: Space.s) {
-                    if let k = p.kind, let s = conn?.state(k) { StateLabel(state: s, local: k == .local) }
-                    Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 16)).foregroundStyle(chosen ? Color.dive : Color.secondary.opacity(0.5))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top) {
+                    IconTile(symbol: p.symbol, size: 30)
+                    Spacer(minLength: 0)
+                    if p.beta { Badge("Beta") }
                 }
+                .padding(.bottom, 5)
+                Text(p.title).font(.rowTitle).lineLimit(1).minimumScaleFactor(0.85)
+                Text(p.detail).font(.system(size: 11.5)).foregroundStyle(Color.quiet).lineLimit(2, reservesSpace: true)
+                if let k = p.kind, let s = conn?.state(k) { StateLabel(state: s, local: k == .local) } else { Text(" ").font(.system(size: 11)) }
             }
-            .contentShape(Rectangle())
-            .background(chosen ? Color.dive.opacity(0.07) : .clear)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(Space.m)
+            .panel(Space.tile, chosen: chosen)
+            .contentShape(RoundedRectangle(cornerRadius: Space.tile, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardButton())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
     }
 
-    /// A labelled line inside a group, with the field and its menu.
-    private func field<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: Space.m) {
-            Text(label).font(.rowTitle).frame(width: 104, alignment: .leading)
-            content()
-        }
-        .padding(.horizontal, Space.m).padding(.vertical, 9)
-    }
+    private func field<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View { FieldRow(label, content: content) }
 
     /// Ready, not signed in, or not set up, as a small coloured line.
     private struct StateLabel: View {
         let state: Connections.State, local: Bool
         var body: some View {
             let (text, color): (String, Color) = switch state {
-            case .ready: ("Ready", .green)
-            case .signedOut: ("Not signed in", .orange)
-            case .missing: (local ? "None running" : "Not set up", .secondary)
+            case .ready: ("Ready", .good)
+            case .signedOut: ("Not signed in", .warn)
+            case .missing: (local ? "None running" : "Not set up", .quiet)
             }
             HStack(spacing: 4) {
-                Circle().fill(color).frame(width: 6, height: 6)
-                Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                Lamp(color: color)
+                Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.quiet)
             }
         }
     }
@@ -282,19 +276,19 @@ struct ModelPicker<M: DiveModel>: View {
         case (.claude, .signedOut?): "Claude Code is not signed in. Set up signs you in."
         case (.chatgpt, .missing?): "Codex is not on this Mac. Set up installs it and signs you in with ChatGPT."
         case (.chatgpt, .signedOut?): "Codex is not signed in with ChatGPT. Set up signs you in."
-        case (.local, .missing?): "No Ollama or LM Studio is running on this Mac. Start one and OsmoDive finds it."
+        case (.local, .missing?): "No Ollama or LM Studio is running on this Mac. Start one and Sthyra finds it."
         default: nil
         }
     }
 
     /// Opens the setup in Terminal, so the owner sees every command and signs in there.
     private func setUp(_ script: String) {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("OsmoDive setup \(draft.kind.rawValue).command")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("Sthyra setup \(draft.kind.rawValue).command")
         do {
             try script.write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
             NSWorkspace.shared.open(file)
-            message = "Finish the steps in Terminal. OsmoDive switches over when you are signed in."
+            message = "Finish the steps in Terminal. Sthyra switches over when you are signed in."
         } catch { message = "Setup could not start: \(error.localizedDescription)" }
     }
 
@@ -302,12 +296,12 @@ struct ModelPicker<M: DiveModel>: View {
     private func arrive(_ c: Connections, setUpNow: Bool) {
         if draft.kind == .local, let found = c.local, draft.model.isEmpty { draft.address = found.address; draft.model = found.model }
         if draft.kind == .chatgpt, found.isEmpty { load() }
-        if setUpNow, draft != engine.ai { use(); if message.isEmpty { message = "Connected. OsmoDive now uses this AI." } }
+        if setUpNow, draft != engine.ai { use(); if message.isEmpty { message = "Connected. Sthyra now uses this AI." } }
     }
 
     /// The models the chosen plan or server offers. Pick one for normal requests, or set it as the stronger one.
     private var models: some View {
-        Menu {
+        SoftMenu("Models") {
             if found.isEmpty { Button("Load list") { load() } }
             if found.other.isEmpty {
                 ForEach(found.main, id: \.self) { item($0) }
@@ -315,7 +309,7 @@ struct ModelPicker<M: DiveModel>: View {
                 Section("Recommended") { ForEach(found.main, id: \.self) { item($0) } }
                 Section("Other models, may be slower") { ForEach(found.other, id: \.self) { item($0) } }
             }
-        } label: { Text("Models") }.fixedSize().accessibilityLabel("Load or pick a model")
+        }.accessibilityLabel("Load or pick a model")
     }
 
     private func item(_ m: String) -> some View {
@@ -327,14 +321,14 @@ struct ModelPicker<M: DiveModel>: View {
 
     /// Each model as a button. A click picks it for requests; the right-click menu sets it for hard requests.
     private func chips(_ names: [String]) -> some View {
-        Flow(spacing: 6) {
+        Flow(spacing: 8) {
             ForEach(names, id: \.self) { m in
                 let chosen = draft.model == m
                 Button { draft.model = m } label: {
                     Text(m).font(.system(size: 12, weight: .medium))
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .foregroundStyle(chosen ? Color.white : Color.primary)
-                        .background(chosen ? AnyShapeStyle(Color.dive) : AnyShapeStyle(Color.primary.opacity(0.08)), in: Capsule())
+                        .padding(.horizontal, 10).padding(.vertical, 4.5)
+                        .foregroundStyle(chosen ? Color.onDive : Color.ink)
+                        .background { if chosen { Color.clear.carved(Capsule(), .small, fill: .dive) } else { Color.clear.raised(Capsule(), .small) } }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -350,12 +344,12 @@ struct ModelPicker<M: DiveModel>: View {
         HStack(spacing: Space.s) {
             if form.checking {
                 ProgressView().controlSize(.small)
-                Text("Testing the key").font(.rowDetail).foregroundStyle(.secondary)
+                Text("Testing the key").font(.rowDetail).foregroundStyle(Color.quiet)
             } else if let c = form.check {
-                Image(systemName: c.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(c.ok ? Color.green : Color.orange)
-                Text(c.line).font(.rowDetail).foregroundStyle(c.ok ? Color.primary : Color.secondary).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: c.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(c.ok ? Color.good : Color.warn)
+                Text(c.line).font(.rowDetail).foregroundStyle(c.ok ? Color.ink : Color.quiet).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Copy your key, then press Paste and Test.").font(.rowDetail).foregroundStyle(.secondary)
+                Text("Copy your key, then press Paste and Test.").font(.rowDetail).foregroundStyle(Color.quiet)
             }
             Spacer(minLength: 0)
             if let p = KeyHelp.provider(for: try? draft.server()) {
@@ -363,7 +357,7 @@ struct ModelPicker<M: DiveModel>: View {
                     .help("Opens the \(p.name) page where you make a key")
             }
         }
-        .padding(.leading, 104 + Space.m * 2).padding(.trailing, Space.m).padding(.bottom, 10)
+        .padding(.leading, FieldRow<EmptyView>.inset).padding(.trailing, Space.l).padding(.bottom, Space.m)
         .accessibilityElement(children: .contain)
     }
 
@@ -428,5 +422,60 @@ struct ModelPicker<M: DiveModel>: View {
 
     private func use() {
         do { try keep(); try engine.use(draft); message = "" } catch { message = error.localizedDescription }
+    }
+}
+
+/// One lane of Claude models: a card for each, and a menu with the earlier ones.
+private struct ModelCards: View {
+    let title: String, note: String
+    @Binding var choice: String
+    let standard: ClaudeModel
+
+    /// The four current models, and the chosen one when it is an earlier or unknown one.
+    private var shown: [ClaudeModel] {
+        ClaudeModel.current.contains { $0.id == choice } ? ClaudeModel.current
+            : ClaudeModel.current + [ClaudeModel.named(choice) ?? ClaudeModel(id: choice, name: choice, note: "Your own choice")]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s + 2) {
+            HStack(alignment: .lastTextBaseline, spacing: Space.m) {
+                VStack(alignment: .leading, spacing: 2) {
+                    SectionTitle(title)
+                    Text(note).font(.rowDetail).foregroundStyle(Color.quiet).padding(.leading, Space.l)
+                }
+                Spacer(minLength: 0)
+                SoftMenu("Earlier models") {
+                    ForEach(ClaudeModel.earlier) { m in
+                        Button { choice = m.id } label: { if m.id == choice { Label(m.name, systemImage: "checkmark") } else { Text(m.name) } }
+                    }
+                }
+                .accessibilityLabel("Earlier models for \(title.lowercased())")
+            }
+            HStack(alignment: .top, spacing: Space.s + 2) { ForEach(shown, content: card) }
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func card(_ m: ClaudeModel) -> some View {
+        let chosen = m.id == choice
+        return Button { choice = m.id } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(m.name).font(.system(size: 17, weight: .semibold)).tracking(-0.3).lineLimit(1).minimumScaleFactor(0.7)
+                    Spacer(minLength: 4)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 15)).foregroundStyle(Color.dive).opacity(chosen ? 1 : 0)
+                }
+                Text(m.note).font(.system(size: 11.5)).foregroundStyle(Color.quiet).lineLimit(2, reservesSpace: true)
+                Text(m.id == standard.id ? "Recommended" : " ").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.dive)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, Space.m + 2).padding(.vertical, Space.m)
+            .panel(Space.tile, chosen: chosen)
+            .contentShape(RoundedRectangle(cornerRadius: Space.tile, style: .continuous))
+        }
+        .buttonStyle(CardButton())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
     }
 }

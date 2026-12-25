@@ -9,13 +9,13 @@ import SwiftUI
 struct Pill: View {
     @ObservedObject var engine: Engine
     var body: some View {
-        Overlay(state: HUDState(engine), meter: engine.voice.meter, reply: engine.reply)
+        Overlay(state: HUDState(engine), meter: engine.voice.meter, reply: engine.reply, visible: engine.visible)
     }
 }
 
 extension HUDState {
     @MainActor init(_ engine: Engine) {
-        self.init(status: engine.status, question: engine.question, listening: engine.listening, handsFree: engine.handsFree,
+        self.init(status: engine.status, question: engine.question, listening: engine.listening && engine.hearing, handsFree: engine.handsFree,
                   running: engine.running, rows: engine.rows.map { HUDState.Line(id: $0.id, text: $0.text) }, talkKey: engine.talkKey.shortcut.short)
     }
 }
@@ -38,26 +38,21 @@ extension HUDState {
     private var watch: [Any] = []
     private var bag = Set<AnyCancellable>()
     private let hands = NSMenuItem(title: "Hands-free", action: #selector(toggleHands), keyEquivalent: "")
-    private let name = NSMenuItem(title: "Only listen after \"OsmoDive\"", action: #selector(toggleName), keyEquivalent: "")
+    private let name = NSMenuItem(title: "Only listen after \"Sthyra\"", action: #selector(toggleName), keyEquivalent: "")
     private var home: NSWindow!
 
     func applicationDidFinishLaunching(_: Notification) {
         engine = Engine()
         Usage.start(engine)
-        let host = NSHostingController(rootView: Pill(engine: engine))
-        host.sizingOptions = .preferredContentSize
-        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.contentViewController = host
-        panel.level = .statusBar
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel = makeOverlayPanel(Pill(engine: engine))
         engine.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.place() }.store(in: &bag)
+        // It hangs from the top, so a new size must not move its upper edge.
+        NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: panel)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.hang() } }.store(in: &bag)
 
         home = makeHomeWindow(HomeWindow(engine: engine))
-        if !home.setFrameUsingName("OsmoDive") { home.center() }
-        home.setFrameAutosaveName("OsmoDive")
+        if !home.setFrameUsingName("Sthyra window") { home.center() }
+        home.setFrameAutosaveName("Sthyra window")
         // Menu bar only: the Dock icon leaves with the window. A minimized window is not closed and keeps it.
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: home)
             .sink { _ in MainActor.assumeIsolated { showDockIcon(windowOpen: false) } }.store(in: &bag)
@@ -65,7 +60,7 @@ extension HUDState {
         appMenu.addItem(withTitle: "Settings…", action: #selector(showHome), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        appMenu.addItem(withTitle: "Quit OsmoDive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Sthyra", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         bar.addItem(appItem)
         // Without this menu, paste does not work in the key and address fields.
@@ -101,12 +96,12 @@ extension HUDState {
         for (n, m) in modes.enumerated() { m.target = self; m.tag = n; menu.addItem(m) }
         engine.$asks.sink { [modes] on in modes[0].state = on ? .off : .on; modes[1].state = on ? .on : .off }.store(in: &bag)
         menu.addItem(.separator())
-        let show = NSMenuItem(title: "Show OsmoDive", action: #selector(showHome), keyEquivalent: ",")
+        let show = NSMenuItem(title: "Show Sthyra", action: #selector(showHome), keyEquivalent: ",")
         show.target = self; show.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil); menu.addItem(show)
         let access = NSMenuItem(title: "Accessibility Settings…", action: #selector(settings), keyEquivalent: "")
         access.target = self; access.image = NSImage(systemSymbolName: "accessibility", accessibilityDescription: nil); menu.addItem(access)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit OsmoDive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Sthyra", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         if !testing { Updater.shared.attach(menu); Updater.shared.start() }
 
@@ -134,11 +129,17 @@ extension HUDState {
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
         let handler: (NSEvent) -> Void = { [weak self] e in MainActor.assumeIsolated { self?.saw(e) } }
         watch = [NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handler) as Any,
-                 NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { e in handler(e); return e } as Any]
+                 // In Sthyra's own window too. The overlay's Yes and No, and keys for a new shortcut, are not the owner taking over.
+                 NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] e in
+                     MainActor.assumeIsolated { if let self, e.type == .flagsChanged || !(self.engine.talkKey.recording || e.window === self.panel) { self.saw(e) } }
+                     return e
+                 } as Any]
     }
 
     private func saw(_ e: NSEvent) {
         if Input.isOurs(e) { return }
+        // Command goes down first in Command-Tab, which macOS keeps to itself.
+        if e.type == .flagsChanged, [54, 55].contains(e.keyCode), e.modifierFlags.contains(.command) { engine.switching() }
         if engine.talkKey.saw(e) { return }
         // The owner touched the Mac: they are in charge.
         if testing {
@@ -156,6 +157,7 @@ extension HUDState {
         switch a {
         case .start: engine.keyDown()
         case .stop: engine.keyUp()
+        case .cancel: engine.keyCancel()
         case .toggleHandsFree: toggleHands()
         case .none: break
         }
@@ -169,13 +171,13 @@ extension HUDState {
         return item
     }
 
-    /// The menu bar mark, the app icon's bars and dot: bars light up while you hold the key, the dot opens to a ring
-    /// in hands-free, and three dots show while it works.
+    /// The menu bar picture, the emblem in small: its column lights up while you hold the key, two points join it in
+    /// hands-free, and three dots stand in its place while it works.
     private func refreshIcon() {
-        let (lit, dot, label): (Bool, Mark.Dot, String) = engine.listening ? (true, .solid, "OsmoDive, listening") : engine.running ? (false, .three, "OsmoDive, working")
-            : engine.handsFree ? (true, .ring, "OsmoDive, hands-free") : (false, .solid, "OsmoDive")
+        let (state, label): (Mark.State, String) = engine.listening ? (.listening, "Sthyra, listening") : engine.running ? (.working, "Sthyra, working")
+            : engine.handsFree ? (.handsFree, "Sthyra, hands-free") : (.idle, "Sthyra")
         guard item.button?.image?.accessibilityDescription != label else { return }
-        item.button?.image = Mark.menuBar(bars: lit, dot: dot, label: label)
+        item.button?.image = Mark.menuBar(state, label: label)
     }
 
     private var asked: String?
@@ -184,19 +186,25 @@ extension HUDState {
         refreshIcon()
         // VoiceOver reads a new question out loud, since the overlay never takes focus.
         if let q = engine.question, q != asked {
-            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: "OsmoDive asks: \(q)", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: "Sthyra asks: \(q)", .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
         asked = engine.question
         panel.ignoresMouseEvents = engine.question == nil
-        guard engine.visible else { return panel.orderOut(nil) }
+        guard engine.visible else { OverlayPlace.shared.set(nil, window: .null); return panel.orderOut(nil) }
         panel.layoutIfNeeded()
-        let area = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-        panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2, y: area.minY + 28))
+        hang()
         panel.orderFrontRegardless()
     }
 
+    /// Top centre, just under the menu bar and the notch.
+    private func hang() {
+        let area = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        panel.setFrameOrigin(Overlay.origin(panel.frame.size, in: area))
+        OverlayPlace.shared.set(engine.visible && panel.ignoresMouseEvents ? panel.frame : nil, window: home.isVisible ? home.frame : .null)
+    }
+
     @objc private func toggleHands() {
-        // A connected voice model takes the double tap. Hands-free in the window stays OsmoDive's own speech.
+        // A connected voice model takes the double tap. Hands-free in the window stays Sthyra's own speech.
         if VoiceChoice.saved.provider != .local, !engine.handsFree { return VoiceLink.shared.toggle(engine) }
         engine.setHandsFree(!engine.handsFree)
     }
@@ -281,16 +289,17 @@ extension HUDState {
 
     static func run(_ engine: Engine) async {
         // Drawing the window needs no Accessibility, so it does not wait for it.
-        if !CommandLine.arguments.contains(where: { ["--bench-window", "--bench-voice"].contains($0) }) { for _ in 0..<600 where !AXIsProcessTrusted() { try? await sleepMS(500) } }
+        if !CommandLine.arguments.contains(where: { ["--bench-window", "--bench-voice", "--bench-cloud"].contains($0) }) { for _ in 0..<600 where !AXIsProcessTrusted() { try? await sleepMS(500) } }
         if CommandLine.arguments.contains("--bench-window") {
             // Draws the window to a file without showing it.
             let v = NSHostingView(rootView: HomeWindow(engine: engine, page: .ai))
             v.frame.size = NSSize(width: 780, height: 620); v.layoutSubtreeIfNeeded()
             // Give the AI check a moment, so the picture shows what it found.
             try? await sleepMS(3000); v.layoutSubtreeIfNeeded()
-            if let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: r); try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/osmodive-window.png")) }
+            if let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: r); try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/sthyra-window.png")) }
             return save([["mode": "window"]])
         }
+        if CommandLine.arguments.contains("--bench-cloud") { return save(await cloud(engine)) }
         if CommandLine.arguments.contains("--bench-ears") { return save(await ears(engine)) }
         if CommandLine.arguments.contains("--bench-voice") { return save(await voice(engine.speaker)) }
         try? await sleepMS(5000)
@@ -427,6 +436,24 @@ extension HUDState {
         await withCheckedContinuation { done in p.terminationHandler = { _ in done.resume() }; do { try p.run() } catch { p.terminationHandler = nil; done.resume() } }
     }
 
+    /// Sends recorded requests through the speech service for Telugu and writes what it heard:
+    /// --bench-cloud file.wav… , with --service=sarvam or --service=elevenlabs for one that is not chosen. It uses the saved key.
+    private static func cloud(_ engine: Engine) async -> [[String: Any]] {
+        let named = CommandLine.arguments.first { $0.hasPrefix("--service=") }.flatMap { HearingService(rawValue: String($0.dropFirst(10))) }
+        let ear = named.map { s in CloudEar(service: { s }) } ?? CloudEar()
+        ear.terms = engine.cloud.terms
+        var rows: [[String: Any]] = []
+        for path in CommandLine.arguments where path.hasSuffix(".wav") {
+            guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)), (try? file.read(into: buffer)) != nil else { continue }
+            ear.begin(); ear.append(buffer)
+            let from = ContinuousClock.now, words = await ear.finish()
+            rows.append(["file": (path as NSString).lastPathComponent, "words": words ?? "", "problem": ear.problem ?? "", "ms": Int(from.duration(to: .now).ms),
+                         "command": Telugu.command(words ?? "") ?? ""])
+        }
+        return rows
+    }
+
     /// Plays spoken replies out loud and times them. It needs no screen and no microphone, and saves no setting.
     /// A test server at localhost gives three addresses: /v1 plays, /slow/v1 is silent for 8 seconds and /cut/v1 ends in the middle.
     private static func voice(_ speaker: Speaker) async -> [[String: Any]] {
@@ -516,7 +543,7 @@ extension HUDState {
             for attempt in 1...4 {
                 guard await calm() else { rows.append(["mode": "gave up, Mac in use: \(name)"]); return }
                 left = false; first = true; base = engine.touches
-                await play(engine.nameOnly ? "Osmo Dive, open Calculator." : "Open Calculator.", gap: 1.6); await wait(); try? await sleepMS(600)
+                await play(engine.nameOnly ? "Sthyra, open Calculator." : "Open Calculator.", gap: 1.6); await wait(); try? await sleepMS(600)
                 await body(); await wait(); try? await sleepMS(400)
                 if !left, engine.touches == base { return await row(name) }
                 if attempt == 4 { await row("interrupted: \(name)") }
@@ -535,10 +562,10 @@ extension HUDState {
         }
         engine.nameOnly = true
         await part("name only: no name, expect no steps") { await play("Clear it and work out two times two.", gap: 2) }
-        await part("name only: with name, expect 27") { await play("Osmo Dive, clear it and work out three times nine.", gap: 1.6) }
-        await part("name only: name, then the request, expect 33") { await play("Osmo Dive.", gap: 1.5); await play("Clear it and work out three times eleven.", gap: 1.6) }
+        await part("name only: with name, expect 27") { await play("Sthyra, clear it and work out three times nine.", gap: 1.6) }
+        await part("name only: name, then the request, expect 33") { await play("Sthyra.", gap: 1.5); await play("Clear it and work out three times eleven.", gap: 1.6) }
         await part("name only: stop needs no name") {
-            await play("Osmo Dive, clear it and work out one plus two plus three plus four plus five plus six plus seven plus eight plus nine plus one plus two plus three plus four plus five plus six plus seven.", gap: 1.0)
+            await play("Sthyra, clear it and work out one plus two plus three plus four plus five plus six plus seven plus eight plus nine plus one plus two plus three plus four plus five plus six plus seven.", gap: 1.0)
             await play("Stop.", gap: 1.2)
         }
         engine.nameOnly = false
@@ -727,7 +754,7 @@ extension HUDState {
                 row["open_after_touch"] = engine.question != nil
                 if name.hasSuffix("Escape") { engine.touched(escape: true) } else if let f = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible })?.frame {
                     try? await sleepMS(300)
-                    try? Input.click(CGPoint(x: f.maxX - 40, y: (NSScreen.screens.first?.frame.maxY ?? 0) - f.midY))
+                    try? Input.click(CGPoint(x: f.maxX - Overlay.edge - 40, y: (NSScreen.screens.first?.frame.maxY ?? 0) - (f.minY + Overlay.edge + (f.height - Overlay.edge * 2 - Overlay.orb + Overlay.overlap) / 2)))
                     try? await sleepMS(200)
                     engine.touched(escape: false)
                     row["open_after_yes"] = engine.question != nil

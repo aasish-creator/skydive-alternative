@@ -1,5 +1,6 @@
 import AVFoundation
 import Accelerate
+import DiveCore
 import Foundation
 
 /// A microphone tap can return a much larger block than was requested.
@@ -58,8 +59,7 @@ struct SpeechBoundary {
     }
 
     static func stops(_ value: String) -> Bool {
-        ["stop", "stop now", "cancel", "stop openskydive", "stop open skydive", "please stop"]
-            .contains(value.searchKey)
+        OpenTalk.kind(value) == .stop
     }
 
     /// Dive only uses hold to talk, so silence never ends a request.

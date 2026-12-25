@@ -6,10 +6,14 @@
 # password, only this user can read both, and your login keychain is not touched. Delete the folder to remove it.
 set -e
 umask 077
-folder="${OSMODIVE_SIGNING_DIR:-$HOME/Library/Application Support/OsmoDive/signing}"
-keychain="$folder/osmodive.keychain-db"
+folder="${STHYRA_SIGNING_DIR:-$HOME/Library/Application Support/Sthyra/signing}"
+keychain="$folder/sthyra.keychain-db"
+# A Mac that had this app under its first name, OsmoDive, keeps the certificate made then. With a new one macOS would ask
+# for every permission again.
+earlier="$HOME/Library/Application Support/OsmoDive/signing"
+if [ -z "$STHYRA_SIGNING_DIR" ] && [ ! -f "$folder/sha1" ] && [ -f "$earlier/sha1" ]; then folder="$earlier"; keychain="$folder/osmodive.keychain-db"; fi
 if [ ! -f "$folder/sha1" ]; then
-  mkdir -p "$folder"; chmod 700 "$folder"; rm -f "$folder"/{password,osmodive.keychain-db,new.cnf,new.key,new.crt,new.p12}
+  mkdir -p "$folder"; chmod 700 "$folder"; rm -f "$folder"/{password,sthyra.keychain-db,new.cnf,new.key,new.crt,new.p12}
   openssl=/usr/bin/openssl   # the one in macOS: its .p12 files open in every version of `security`
   $openssl rand -hex 24 > "$folder/password"
   password="$(<"$folder/password")"
@@ -19,14 +23,14 @@ distinguished_name = name
 x509_extensions = signing
 prompt = no
 [name]
-CN = OsmoDive on this Mac
+CN = Sthyra on this Mac
 [signing]
 basicConstraints = critical, CA:FALSE
 keyUsage = critical, digitalSignature
 extendedKeyUsage = critical, codeSigning
 CNF
   $openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 7300 -config "$folder/new.cnf" -keyout "$folder/new.key" -out "$folder/new.crt" 2>/dev/null
-  $openssl pkcs12 -export -inkey "$folder/new.key" -in "$folder/new.crt" -name "OsmoDive on this Mac" -out "$folder/new.p12" -passout "file:$folder/password"
+  $openssl pkcs12 -export -inkey "$folder/new.key" -in "$folder/new.crt" -name "Sthyra on this Mac" -out "$folder/new.p12" -passout "file:$folder/password"
   security create-keychain -p "$password" "$keychain"
   security set-keychain-settings "$keychain"
   security unlock-keychain -p "$password" "$keychain"
@@ -34,7 +38,7 @@ CNF
   security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null 2>&1
   # Other apps do not need to see it.
   others=("${(@f)$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')}")
-  if [ -n "${(M)others:#*osmodive.keychain-db}" ]; then security list-keychains -d user -s "${(@)others:#*osmodive.keychain-db}"; fi
+  if [ -n "${(M)others:#*sthyra.keychain-db}" ]; then security list-keychains -d user -s "${(@)others:#*sthyra.keychain-db}"; fi
   sha1="$($openssl x509 -in "$folder/new.crt" -noout -fingerprint -sha1 | sed -e 's/.*=//' -e 's/://g')"
   rm -f "$folder"/new.*
   print -r -- "$sha1" > "$folder/sha1"   # last: without it the next run starts again

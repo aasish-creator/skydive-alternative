@@ -19,14 +19,13 @@ import SwiftUI
     }
 }
 
-/// The master switch above the usage data switch.
+/// The switch for private mode.
 struct PrivacyToggle: View {
     @ObservedObject private var privacy = PrivacyMode.shared
     var body: some View {
-        ToggleRow(title: Privacy.title, symbol: "lock.shield.fill", tint: .dive,
-                  detail: Privacy.forced() ? "On: OSMODIVE_PRIVATE is set." : Privacy.note,
+        ToggleRow(title: Privacy.title, symbol: "lock.shield.fill",
+                  detail: Privacy.forced() ? "On: STHYRA_PRIVATE is set." : Privacy.note,
                   isOn: Binding(get: { privacy.isOn }, set: { privacy.set($0) }))
             .disabled(Privacy.forced())
-        RowDivider()
     }
 }

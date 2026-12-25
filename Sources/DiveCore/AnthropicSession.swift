@@ -6,9 +6,8 @@ import Foundation
 /// Each request stands alone, so one object can answer several at once.
 public final class AnthropicSession: Brain, @unchecked Sendable {
     public static let address = "https://api.anthropic.com/v1"
-    public static let quickModels = ["claude-sonnet-5-5", "claude-haiku-5-5"]
-    /// The same quick model as the Claude plan. In offline replays (2026-12-21) Haiku 5.5 got 11 of 30 sums wrong and Sonnet none.
-    public static let quickModel = "claude-sonnet-5-5", strongModel = "claude-opus-5-5"
+    /// The same models as the Claude plan. In offline replays (2026-12-21) Haiku 5.5 got 11 of 30 sums wrong and Sonnet 5.5 none.
+    public static let quickModel = ClaudeModel.quick.id, strongModel = ClaudeModel.hard.id
     /// A busy Anthropic gets one more try after this many seconds, plus up to half a second.
     nonisolated(unsafe) static var retryAfter = 1.0
     /// One line for the local log when the warm request fails. It holds no key and none of the server's words.
@@ -128,29 +127,23 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
     }
 
     /// The request. The rules carry a cache mark, so later requests read them from the cache.
-    /// Quick lanes run without thinking, like the Claude plan's quick lanes; the strong one thinks at low effort.
+    /// Quick lanes run without thinking where the model allows it, like the Claude plan's quick lanes. A model that always thinks,
+    /// and the strong lane, get low effort.
     static func body(model: String, system: String, turn: String, picture: Glimpse?, strong: Bool, stream: Bool) -> [String: Any] {
         let content: Any = picture.map { [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": $0.base64]], ["type": "text", "text": turn]] as [[String: Any]] } ?? turn
+        // Thinking counts as output, so a model that thinks gets more room.
+        let off: [String: String]? = if !strong, case .off(let t) = ClaudeModel.haste(model) { t } else { nil }
         var b: [String: Any] = [
             "model": model,
             // Zero writes the cache and no answer.
-            "max_tokens": stream ? (strong ? 16000 : 4096) : 0,
+            "max_tokens": stream ? (strong ? 16000 : off == nil ? 8192 : 4096) : 0,
             "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral", "ttl": "1h"]]],
             "messages": [["role": "user", "content": content]],
         ]
         if stream { b["stream"] = true }
         // The warm request must match real ones, or it fills a cache they never read.
-        if let t = thinking(model, strong: strong) { b["thinking"] = t }
-        if strong { b["output_config"] = ["effort": "low"] }
+        if let off { b["thinking"] = off } else { b["output_config"] = ["effort": "low"] }
         return b
-    }
-
-    /// The lowest thinking setting each quick model accepts. Others keep their default.
-    static func thinking(_ model: String, strong: Bool) -> [String: String]? {
-        if strong { return nil }
-        if model.hasPrefix("claude-haiku-5") { return ["type": "disabled"] }
-        if model.hasPrefix("claude-sonnet-5-5") { return ["type": "between_tools"] }
-        return nil
     }
 
     struct Busy: LocalizedError { var errorDescription: String? { "Anthropic is busy right now. Try again." } }

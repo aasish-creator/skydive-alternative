@@ -42,6 +42,9 @@ public struct Place: Equatable, Sendable {
     /// The window that shows at a point. `all` is front to back.
     public static func top(_ point: CGPoint, _ all: [Place]) -> Place? { all.first { $0.rect.contains(point) } }
 
+    /// Every window that covers a point. A menu, a sheet or a panel is a window of its own, also in apps that name no controls.
+    public static func over(_ point: CGPoint, _ all: [Place]) -> Set<Int> { Set(all.filter { $0.rect.contains(point) }.map(\.id)) }
+
     /// Words about where things are. The window list costs about 15 tokens per window, so other requests go without it.
     public static func asked(_ words: String) -> Bool {
         words.range(of: #"(?i)\b(windows?|above|below|beneath|underneath|behind|beside|next to|on top|(top|bottom|left|right|upper|lower|other)[ -]?(hand )?(side|corner|half|one|app|window|screen)|on the (left|right)|to the (left|right)|(which|what) apps?|(apps?|everything|all) (that are |that is )?(open|running|visible)|open apps|on (my|the) screen|monitor|desktop)\b"#, options: .regularExpression) != nil

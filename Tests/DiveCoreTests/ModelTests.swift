@@ -303,7 +303,7 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
 
 /// Uses the real Claude plan, so it runs only when asked: DIVE_LIVE=/path/to/picture.jpg swift test --filter liveClaudeSees
 @Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE"] != nil)) func liveClaudeSees() async throws {
-    let s = ClaudeSession(model: "claude-sonnet-5-5", quick: true, folder: FileManager.default.temporaryDirectory, apps: ["Notes", "Claude"])
+    let s = ClaudeSession(model: ProcessInfo.processInfo.environment["DIVE_MODEL"] ?? ClaudeSession.quickModel, quick: ProcessInfo.processInfo.environment["DIVE_STRONG"] == nil, folder: FileManager.default.temporaryDirectory, apps: ["Notes", "Claude"])
     defer { s.stop() }
     _ = await collect(s, "App: none\nTargets:\n(none)\nRequest: reply done")
     try await liveSees(s, "claude", remembers: true)
@@ -427,7 +427,7 @@ private func fakeConfig(_ host: String, _ status: Int, _ body: String) -> URLSes
 @Test func setupPromptNamesTheRealFieldsAndKeepsTheKeyOutOfChat() {
     let t = SetupPrompt.text
     for name in ["\"AI Model\"", "\"Provider\"", "\"API key\"", "\"Local model\"", "\"Address\"", "\"Model\"", "\"Hard requests\"",
-                 "\"Presets\"", "\"Models\"", "\"Use This AI\"", "\"Show OsmoDive\"", "\"Get a Key\"", "\"Paste\"", "\"Test\""] {
+                 "\"Presets\"", "\"Models\"", "\"Use This AI\"", "\"Show Sthyra\"", "\"Get a Key\"", "\"Paste\"", "\"Test\""] {
         #expect(t.contains(name), "\(name)")
     }
     #expect(t.contains("never ask me to paste my API key into this chat"))

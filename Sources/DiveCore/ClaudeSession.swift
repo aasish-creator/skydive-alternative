@@ -9,10 +9,19 @@ public protocol Brain: AnyObject {
     func forget()
     /// The owner starts to talk: get a sleeping connection ready. Free, and safe to call often.
     func wake()
+    /// A request ended. A conversation that grew long starts again now, never in the middle of a request.
+    func rest()
+    /// The next turn would be a slow first one, so another session that is ready should take it.
+    var cold: Bool { get }
+    /// The conversation is long enough to start again at the next good moment.
+    var tired: Bool { get }
 }
 public extension Brain {
     func forget() {}
     func wake() {}
+    func rest() {}
+    var cold: Bool { false }
+    var tired: Bool { false }
     func lines(for turn: String) -> AsyncThrowingStream<String, Error> { lines(for: turn, picture: nil) }
 }
 
@@ -35,8 +44,8 @@ public struct ModelRejected: LocalizedError, Equatable {
 public final class ClaudeSession: Brain, @unchecked Sendable {
     public typealias Reply = AsyncThrowingStream<String, Error>.Continuation
     /// The quick lanes. Haiku 5.5 can write its first step sooner, but on the on-screen bench (2026-12-21) it took two rounds for each
-    /// sum that Sonnet 5.5 did in one, and got one wrong. Offline it planned 19 of 30 sums right, Sonnet 30 of 30.
-    public static let quickModel = "claude-sonnet-5-5", strongModel = "claude-opus-5-5"
+    /// sum that Sonnet 5.5 did in one, and got one wrong. Sonnet 5.6 was as quick and as exact as 5.5 (2026-12-23).
+    public static let quickModel = ClaudeModel.quick.id, strongModel = ClaudeModel.hard.id
     let model: String
     private let quick: Bool
     private let folder: URL
@@ -49,14 +58,39 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
     private(set) var turns = 0
     private var turnID = 0
     private var answers = 0
+    /// Steps of this turn already handed out.
+    private var given = 0
     private var lastWord = ContinuousClock.now
     private var reply: Reply?
     private var busy = false
     private var pictured = false, stale = false
+    /// Old target lists only add delay and cost, so a conversation starts again after a request that brought it past `longTalk` turns.
+    /// A cold start takes about two seconds, so it happens within a request only at `longest`.
+    static let longTalk = 16, longest = 48
+    /// Read from any thread.
+    private let sight = NSLock()
+    private var ready = false, used = 0
+    public var cold: Bool { sight.withLock { !ready } }
+    public var tired: Bool { sight.withLock { used >= Self.longTalk } }
+    private func seen(ready: Bool, used: Int) { sight.withLock { self.ready = ready; self.used = used } }
     private var waiting: [(String, Glimpse?, Reply, UUID)] = []
 
-    public init(model: String, quick: Bool, folder: URL, apps: [String] = []) {
-        self.model = model; self.quick = quick; self.folder = folder; system = Prompt.instructions(apps: apps)
+    /// `program` stands in for Claude Code in tests.
+    private let program: String?
+    /// A shorter wait for a stalled reply, in tests.
+    private let patience: Duration?
+    /// Turns that only warm the session up, and whether the one that runs is such a turn.
+    private var warmups: Set<UUID> = [], warming = false
+
+    public init(model: String, quick: Bool, folder: URL, apps: [String] = [], program: String? = nil, patience: Duration? = nil) {
+        self.model = model; self.quick = quick; self.folder = folder; self.program = program; self.patience = patience; system = Prompt.instructions(apps: apps)
+    }
+
+    /// Quick lanes answer at once: without thinking where the model allows it, else at the lowest effort. The strong one always
+    /// thinks at low effort.
+    static func pace(_ model: String, quick: Bool) -> (arguments: [String], environment: [String: String]) {
+        if quick, case .off = ClaudeModel.haste(model) { return ([], ["MAX_THINKING_TOKENS": "0"]) }
+        return (["--effort", "low"], [:])
     }
 
     public static func executable() -> String? {
@@ -82,19 +116,24 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
 
     /// The first turn of a session is slow, so spend it before it is needed.
     public func warm() {
-        let stream = lines(for: "App: none\nTargets:\n(none)\nRequest: reply done")
+        let stream = lines(for: "App: none\nTargets:\n(none)\nRequest: reply done", picture: nil, warmup: true)
         Task { do { for try await _ in stream {} } catch {} }
     }
 
-    public func lines(for turn: String, picture: Glimpse?) -> AsyncThrowingStream<String, Error> {
+    public func lines(for turn: String, picture: Glimpse?) -> AsyncThrowingStream<String, Error> { lines(for: turn, picture: picture, warmup: false) }
+
+    private func lines(for turn: String, picture: Glimpse?, warmup: Bool) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { out in
             let id = UUID()
             // A turn nobody waits for any more is not sent. One that already runs ends by itself.
             out.onTermination = { [weak self] end in
                 guard case .cancelled = end, let self else { return }
-                self.queue.async { self.waiting.removeAll { $0.3 == id } }
+                self.queue.async { self.waiting.removeAll { $0.3 == id }; self.warmups.remove(id) }
             }
-            queue.async { self.waiting.append((turn, picture, out, id)); self.next() }
+            queue.async {
+                if warmup { self.warmups.insert(id) }
+                self.waiting.append((turn, picture, out, id)); self.next()
+            }
         }
     }
 
@@ -109,19 +148,29 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
         }
     }
 
+    public func rest() {
+        queue.async {
+            guard self.process != nil, self.turns >= Self.longTalk else { return }
+            self.stale = true
+            if !self.busy { self.renew() }
+        }
+    }
+
     private func renew() {
         let old = process
-        process = nil; input = nil
+        process = nil; input = nil; stale = false
+        seen(ready: false, used: 0)
         old?.terminate()
         if waiting.isEmpty { warm() }
     }
 
     private func next() {
         guard !busy, !waiting.isEmpty else { return }
-        let (turn, picture, out, _) = waiting.removeFirst()
+        let (turn, picture, out, id) = waiting.removeFirst()
+        warming = warmups.remove(id) != nil
         do { try start() } catch { out.finish(throwing: error); return next() }
         busy = true; text = ""; turns += 1; reply = out
-        turnID += 1; answers = 0; lastWord = .now
+        turnID += 1; answers = 0; given = 0; lastWord = .now
         if picture != nil { pictured = true }
         watch(turnID, slow: picture != nil)
         let content: Any = picture.map { [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": $0.base64]], ["type": "text", "text": turn]] as [[String: Any]] } ?? turn
@@ -138,26 +187,27 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.busy, self.turnID == id else { return }
             // The first turn of a fresh process is slower.
-            let limit: Duration = self.quick ? (self.turns <= 1 || slow ? .seconds(20) : .seconds(12)) : .seconds(60)
+            let limit: Duration = self.patience ?? (self.quick ? (self.turns <= 1 || slow ? .seconds(20) : .seconds(12)) : .seconds(60))
             if self.lastWord.duration(to: .now) < limit { return self.watch(id, slow: slow) }
+            // A warm-up that stalls is not tried again, or it would go on for ever while Claude cannot be reached. The next request tells.
+            let again = !self.warming
             self.teardown(BrainError("Claude took too long, so I stopped. Try again."))
-            if !self.busy, self.waiting.isEmpty { self.warm() }
+            if again, !self.busy, self.waiting.isEmpty { self.warm() }
         }
     }
 
     private func start() throws {
         if process?.isRunning == true { return }
-        guard let path = Self.executable() else { throw BrainError("Claude Code is not installed. Install it and sign in, or choose another AI model in the OsmoDive window.") }
+        guard let path = program ?? Self.executable() else { throw BrainError("Claude Code is not installed. Install it and sign in, or choose another AI model in the Sthyra window.") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let p = Process(), stdin = Pipe(), stdout = Pipe()
         p.executableURL = URL(fileURLWithPath: path)
+        let pace = Self.pace(model, quick: quick)
         p.arguments = ["-p", "--model", model, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                        "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                        "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system]
-            + (quick ? [] : ["--effort", "low"])
-        var env = Self.environment(path)
-        if quick { env["MAX_THINKING_TOKENS"] = "0" }
-        p.environment = env
+            + pace.arguments
+        p.environment = Self.environment(path).merging(pace.environment) { _, own in own }
         p.currentDirectoryURL = folder
         p.standardInput = stdin; p.standardOutput = stdout; p.standardError = FileHandle.nullDevice
         _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -172,6 +222,7 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
             }
         }
         buffer = Data(); turns = 0; pictured = false; stale = false
+        seen(ready: false, used: 0)
         try p.run()
         process = p; input = stdin.fileHandleForWriting
     }
@@ -179,6 +230,7 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
     private func teardown(_ error: Error?) {
         let old = process
         process = nil; input = nil; busy = false
+        seen(ready: false, used: 0)
         if old?.isRunning == true { old?.terminate() }
         reply?.finish(throwing: error ?? CancellationError()); reply = nil
         if error == nil {
@@ -195,16 +247,17 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
             guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
             switch event["type"] as? String {
             case "stream_event":
-                // A second answer in one turn is a retry. Its steps may already have run.
+                // A second answer in one turn is a retry. Once a step was handed out it may have run, so the turn ends. Before that
+                // the retry just starts over: Claude Code retries by itself when Anthropic is busy.
                 if (event["event"] as? [String: Any])?["type"] as? String == "message_start" {
-                    answers += 1
-                    if answers > 1 { return teardown(BrainError("Claude's reply broke off, so I stopped. Try again.")) }
+                    answers += 1; text = ""
+                    if answers > 1, given > 0 { return teardown(BrainError("Claude's reply broke off, so I stopped. Try again.")) }
                 }
                 guard let delta = (event["event"] as? [String: Any])?["delta"] as? [String: Any],
                       delta["type"] as? String == "text_delta", let more = delta["text"] as? String else { continue }
                 text += more; lastWord = .now
                 while let cut = text.firstIndex(of: "\n") {
-                    reply?.yield(String(text[..<cut]))
+                    reply?.yield(String(text[..<cut])); given += 1
                     text = String(text[text.index(after: cut)...])
                 }
             case "result":
@@ -215,8 +268,8 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
                     reply?.finish()
                 }
                 reply = nil; busy = false
-                // Old target lists only add delay and cost. Start clean.
-                if turns >= 16 || stale { renew() }
+                seen(ready: true, used: turns)
+                if turns >= Self.longest || stale { renew() }
                 next()
             default: continue
             }

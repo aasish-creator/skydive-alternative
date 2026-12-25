@@ -21,16 +21,16 @@ protocol SpeechSource: AnyObject {
 }
 
 /// No live words: macOS cannot dictate this language on this Mac yet. The audio still goes to Parakeet,
-/// which writes the whole request when right Option is let go.
+/// or for Telugu to a speech service, which writes the whole request when right Option is let go.
 @MainActor
 final class HeardLater: SpeechSource {
-    let name = "Parakeet only"
+    let name = "Final words only"
     private let report: (SpeechUpdate) -> Void
     init(report: @escaping (SpeechUpdate) -> Void) { self.report = report }
     func append(_ block: SpeechBlock) throws {}
     func finalizeRange() {}
     func clearTurn() {}
-    /// Nothing of its own to confirm, so Parakeet's words decide.
+    /// Nothing of its own to confirm, so the words of the final ear decide.
     func finish() { report(.drained) }
     func cancel() {}
 }
@@ -53,7 +53,7 @@ final class LocalDictation: SpeechSource {
     init(locale: Locale, report: @escaping (SpeechUpdate) -> Void) throws {
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable,
             recognizer.supportsOnDeviceRecognition
-        else { throw DiveError("macOS cannot hear this language on this Mac yet. Set up Parakeet speech in the OsmoDive window, or add the language under Keyboard > Dictation.") }
+        else { throw DiveError("macOS cannot hear this language on this Mac yet. Set up Parakeet speech in the Sthyra window, or add the language under Keyboard > Dictation.") }
         self.recognizer = recognizer
         self.report = report
         begin()
@@ -64,7 +64,7 @@ final class LocalDictation: SpeechSource {
         buffer.shouldReportPartialResults = true
         buffer.requiresOnDeviceRecognition = true
         buffer.taskHint = .dictation
-        buffer.contextualStrings = ["click", "double click", "scroll down", "scroll up", "press command", "next tab"]
+        buffer.contextualStrings = ["Sthyra", "click", "double click", "scroll down", "scroll up", "press command", "next tab"]
         request = buffer
         let id = UUID()
         ticket = id

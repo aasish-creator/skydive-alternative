@@ -1,6 +1,6 @@
 import Foundation
 
-/// The words OsmoDive's own rules look for, in the languages it listens in, so that a Czech or German
+/// The words Sthyra's own rules look for, in the languages it listens in, so that a Czech or German
 /// button, or a spoken "stůj", counts the same as its English twin. Apps show their buttons in the
 /// language of the Mac, not the language the owner speaks, so the button lists count in every language at once.
 /// What the owner says counts in English and the language they picked (see `Spoken`), so a Spanish "para"
@@ -84,6 +84,11 @@ public enum Words {
         "betaal", "betalen", "kopen", "koop", "bestel*", "afrekenen", "abonneer*", "overmaken", "doneer*", "publiceer*", "delen",
         "uitnodigen", "bevestig*", "goedkeur*", "accepteer*", "akkoord", "toestaan", "installeer*", "herstellen", "formatteer*",
         "afmelden", "uitloggen", "uitschakelen", "herstarten", "samenvoegen", "overschrijven", "vervangen", "wissen", "opzeggen",
+        // Telugu
+        "పంపు", "పంపండి", "పంపించ*", "తొలగించ*", "తొలగింపు", "డిలీట్*", "చెత్త*", "కొను", "కొనండి", "కొనుగోలు*", "చెల్లించ*", "చెల్లింపు*", "ఆర్డర్*",
+        "నిర్ధారించ*", "ధృవీకరించ*", "ధ్రువీకరించ*", "అంగీకరించ*", "అంగీకరిస్తున్నాను", "అనుమతించ*", "ఆమోదించ*", "షేర్*", "భాగస్వామ్యం*", "ప్రచురించ*", "పోస్ట్*",
+        "సమర్పించ*", "ఇన్‌స్టాల్*", "ఇన్స్టాల్*", "అన్‌ఇన్‌స్టాల్*", "లాగ్ అవుట్", "సైన్ అవుట్", "లాగౌట్", "సబ్‌స్క్రయిబ్*", "సబ్స్క్రైబ్*", "చందా*", "బదిలీ*", "విరాళం*",
+        "ఆహ్వానించ*", "రీసెట్*", "భర్తీ*", "షట్ డౌన్", "రీస్టార్ట్*",
     ]
 
     /// In apps that run code, these buttons start or paste something. English lives in Safety.runs.
@@ -97,11 +102,12 @@ public enum Words {
         "esegui", "avvia", "incolla", "continua",                                                        // Italian
         "executar", "colar",                                                                             // Portuguese
         "uitvoeren", "plakken", "doorgaan",                                                              // Dutch
+        "రన్*", "అమలు*", "అతికించ*", "పేస్ట్*", "కొనసాగించ*", "ప్రారంభించ*",                                     // Telugu
     ]
 
     /// A label that starts with one of these sends a message. English lives in Safety.sends.
     static let sendButtons: [String] = [
-        "odeslat", "poslat", "odoslať", "senden", "absenden", "wyślij", "prześlij", "envoyer", "enviar", "invia", "verzenden", "versturen",
+        "odeslat", "poslat", "odoslať", "senden", "absenden", "wyślij", "prześlij", "envoyer", "enviar", "invia", "verzenden", "versturen", "పంపు", "పంపండి", "పంపించు",
     ]
 
     // MARK: what the owner says
@@ -119,6 +125,7 @@ public enum Words {
         "invia", "manda", "rispondi", "inoltra",
         "envie", "responda", "encaminha",
         "stuur", "verstuur",
+        "పంపు", "పంపండి", "పంపించు", "పంపించండి", "పంపేయ్", "పంపెయ్", "పంపేయి", "pampu", "pampandi", "pampinchu", "pampinchandi", "pampey",
     ]
     /// A no up to four words before the verb, for Safety.askedToSend. Czech and Slovak also say no on the verb
     /// itself ("neposílej"), which is simply not a send verb, but a no on a helper verb counts here: "nechci to poslat".
@@ -126,9 +133,13 @@ public enum Words {
         "don", "dont", "not", "never", "won", "cannot", "can",
         "nechci", "nechce", "nechceme", "nesmíš", "nesmí", "nemáš", "nemusíš", "nemám", "nikdy", "nemôžeš", "nechcem", "nesmieš",
         "nicht", "niemals", "nie", "nigdy", "ne", "jamais", "nunca", "non", "mai", "não", "niet", "nooit",
+        // In Telugu "to me", "tomorrow" and "later" stand before the verb as well, so they keep the question from here.
+        "నాకు", "మాకు", "రేపు", "తర్వాత", "తరువాత", "naku", "naaku", "maaku", "repu", "tarvata", "tarvatha", "taruvata", "taruvatha",
     ]
     /// German, French and Dutch can put the no after the verb: "schick es nicht", "n'envoie pas", "stuur het niet".
-    static let sendNoAfter: [String] = ["nicht", "pas", "niet", "nie", "mai"]
+    /// Telugu always does: "send cheyyaku".
+    static let sendNoAfter: [String] = ["nicht", "pas", "niet", "nie", "mai",
+                                        "చేయకు", "చెయ్యకు", "చేయకండి", "చెయ్యకండి", "చేయొద్దు", "చెయ్యొద్దు", "చేయవద్దు", "వద్దు", "cheyaku", "cheyyaku", "cheyyakandi", "cheyoddu", "cheyyoddu", "cheyyavaddu", "vaddu"]
     /// Words after the verb that put the send off, for Safety.askedToSend.
     static let sendLater: [String] = [
         "yet", "later", "tomorrow", "when", "after", "tonight",
@@ -138,7 +149,7 @@ public enum Words {
     /// "Send me", "pošli mi": the owner asks for something to come to them.
     static let sendToMe: [String] = ["me", "us", "mi", "mně", "mne", "nám", "mir", "uns", "moi", "nous", "nam"]
 
-    /// Spoken lists by language. English is the exact list OsmoDive always had; another language adds to it.
+    /// Spoken lists by language. English is the exact list Sthyra always had; another language adds to it.
     typealias ByLanguage = [String: [String]]
 
     /// A whole answer that says yes to a question. Only holding right Option answers, never the open microphone.
@@ -153,6 +164,7 @@ public enum Words {
         "it": ["sì", "fallo", "conferma", "confermo"],
         "pt": ["sim", "faz isso", "confirmar", "confirmo"],
         "nl": ["ja", "doe het", "bevestig"],
+        "te": ["అవును", "అవును చెయ్యి", "అవును చేయి", "చెయ్యి", "చేయి", "చేయండి", "చెయ్యండి", "avunu", "avunu cheyyi", "cheyyi", "cheyyandi", "yes cheyyi", "yes చెయ్యి", "ఎస్"],
     ]
     /// A whole answer that says no. The open microphone may say no, never yes.
     static let refusals: ByLanguage = [
@@ -166,6 +178,7 @@ public enum Words {
         "it": ["no grazie", "annulla"],
         "pt": ["não", "não obrigado", "cancelar"],
         "nl": ["nee", "nee dank je", "annuleer"],
+        "te": ["వద్దు", "కాదు", "లేదు", "వద్దులే", "చేయకు", "చెయ్యకు", "చేయొద్దు", "vaddu", "kaadu", "kadu", "ledu", "vaddule", "cheyyaku", "cheyyoddu", "నో"],
     ]
     /// A whole utterance that stops the work. Short words that mean something else in English stay out.
     static let stops: ByLanguage = [
@@ -180,11 +193,27 @@ public enum Words {
         "it": ["ferma", "fermati", "aspetta", "annulla", "basta"],
         "pt": ["pare", "para", "espera", "cancela"],
         "nl": ["wacht", "annuleer", "hou op"],
+        "te": ["ఆపు", "ఆపండి", "ఆగు", "ఆగండి", "ఆపేయ్", "ఆపెయ్", "ఆపేయి", "ఆపెయ్యి", "ఆపేయండి", "చాలు", "స్టాప్", "స్టాప్ చెయ్యి", "stop చెయ్యి", "stop చేయి", "క్యాన్సిల్", "క్యాన్సిల్ చెయ్యి",
+               "cancel చెయ్యి", "cancel చేయి", "aapu", "aagu", "aapandi", "aagandi", "aapey", "aapeyi", "aapeyyi", "chaalu", "stop cheyyi", "stop chey", "cancel cheyyi", "cancel chey"],
+    ]
+    /// Words around a stop that do not change it: "okay, stop", "can you stop, please".
+    static let polite: ByLanguage = [
+        "en": ["please", "okay", "ok", "hey", "oh", "um", "uh", "no", "now", "just", "right now", "can you", "could you", "would you", "you can", "thanks", "thank you", "alright", "all right"],
+        "cs": ["prosím", "tak", "už"],
+        "sk": ["prosím", "tak", "už"],
+        "de": ["bitte", "jetzt", "kannst du"],
+        "pl": ["proszę", "już"],
+        "fr": ["s'il te plaît", "s'il vous plaît", "maintenant"],
+        "es": ["por favor", "ya", "ahora"],
+        "it": ["per favore", "ora", "adesso"],
+        "pt": ["por favor", "agora", "já"],
+        "nl": ["alsjeblieft", "alstublieft", "nu"],
+        "te": ["ప్లీజ్", "దయచేసి", "ఇక", "ఇంక", "ఇప్పుడు", "వద్దు", "సరే", "అరే", "inka", "ippudu", "vaddu", "sare", "arey"],
     ]
     /// A whole utterance that ends hands-free.
     static let offs: ByLanguage = [
-        "en": ["stop listening", "go to sleep", "hands free off", "turn off hands free", "turn hands free off", "dive stop listening",
-               "osmo dive stop listening", "stop hands free"],
+        "en": ["stop listening", "go to sleep", "hands free off", "turn off hands free", "turn hands free off",
+               "sthyra stop listening", "stop hands free"],
         "cs": ["přestaň poslouchat", "neposlouchej", "vypni handsfree", "vypni hands free"],
         "sk": ["prestaň počúvať", "nepočúvaj"],
         "de": ["hör auf zuzuhören", "nicht mehr zuhören"],
@@ -194,6 +223,7 @@ public enum Words {
         "it": ["smetti di ascoltare"],
         "pt": ["para de ouvir", "pare de ouvir"],
         "nl": ["stop met luisteren"],
+        "te": ["వినడం ఆపు", "వినడం ఆపండి", "వినకు", "vinadam aapu", "vinaku"],
     ]
     /// A whole utterance that is not a request: someone agreeing, thanking or thinking aloud.
     static let fillers: ByLanguage = [
@@ -208,6 +238,7 @@ public enum Words {
         "it": ["sì", "ecco", "bene", "grazie", "ciao"],
         "pt": ["sim", "não", "tá", "obrigado", "obrigada", "olá"],
         "nl": ["ja", "nee", "eh", "goed", "dank je", "hallo"],
+        "te": ["అవును", "కాదు", "లేదు", "సరే", "హా", "ఆ", "ఊ", "హ్మ్", "మంచిది", "అంటే", "థాంక్స్", "థాంక్యూ", "ధన్యవాదాలు", "హలో", "నమస్తే", "avunu", "kaadu", "ledu", "sare", "haa", "ante"],
     ]
     /// The owner changes the running work: "ne, ten druhý", "nein, Safari stattdessen". English lives in OpenTalk.
     static let corrections: ByLanguage = [
@@ -220,6 +251,7 @@ public enum Words {
         "it": ["aspetta", "anzi", "invece"],
         "pt": ["não", "espera", "melhor", "em vez"],
         "nl": ["nee", "wacht", "eigenlijk", "liever"],
+        "te": ["కాదు", "వద్దు", "ఆగు", "బదులు", "బదులుగా", "kaadu", "vaddu", "aagu", "badulu"],
     ]
     /// The words only follow the running work: "a pak to pošli", "und dann". English lives in OpenTalk.
     static let follows: ByLanguage = [
@@ -232,6 +264,7 @@ public enum Words {
         "it": ["poi", "e poi"],
         "pt": ["depois", "e depois"],
         "nl": ["dan", "en dan", "daarna"],
+        "te": ["తర్వాత", "తరువాత", "ఆ తర్వాత", "ఆ తరువాత", "ఆపై", "tarvata", "tarvatha", "aa tarvata", "aa tarvatha"],
     ]
     /// Ending on one of these, the owner is only drawing breath. "do" stays out: "what to do" is often said in English.
     static let unfinished: ByLanguage = [
@@ -247,6 +280,7 @@ public enum Words {
         "it": ["e", "poi", "il", "la", "lo", "un", "una", "di", "per", "con", "in", "su", "o", "ma", "mio"],
         "pt": ["e", "depois", "o", "a", "os", "as", "um", "uma", "de", "para", "com", "em", "ou", "mas", "meu"],
         "nl": ["en", "dan", "de", "het", "een", "naar", "voor", "met", "op", "of", "maar", "mijn"],
+        "te": ["మరియు", "తర్వాత", "తరువాత", "ఇంకా", "ఆ", "ఈ", "నా", "లో", "కి", "ని", "కోసం", "అంటే", "కానీ", "లేదా", "tarvata", "tarvatha", "inka", "aa", "naa", "lo", "ki", "ni", "kosam", "kani"],
     ]
     /// Words that open an app at the start of a sentence, for Live.
     static let openVerbs: ByLanguage = [
@@ -260,34 +294,37 @@ public enum Words {
         "it": ["apri", "avvia"],
         "pt": ["abre", "abra", "abrir"],
         "nl": ["open", "start"],
+        "te": ["తెరువు", "తెరవండి", "ఓపెన్", "teruvu"],
     ]
     /// Words that join two requests, for Live.
     static let joins: ByLanguage = [
         "en": ["and", "then"], "cs": ["a", "pak", "potom"], "sk": ["a", "potom"], "de": ["und", "dann"], "pl": ["i", "potem"],
         "fr": ["et", "puis"], "es": ["y", "luego"], "it": ["e", "poi"], "pt": ["e", "depois"], "nl": ["en", "dan"],
+        "te": ["మరియు", "తర్వాత", "తరువాత", "tarvata", "tarvatha"],
     ]
     /// Little words between the verb and the app name, for Live.
     static let articles: ByLanguage = [
         "en": ["the", "my"], "cs": ["můj", "moji"], "sk": ["môj"], "de": ["den", "die", "das", "mein", "meine"], "pl": ["mój"],
         "fr": ["le", "la", "les", "mon", "ma"], "es": ["el", "la", "mi"], "it": ["il", "la", "lo"], "pt": ["o", "a", "meu"], "nl": ["de", "het", "mijn"],
+        "te": ["నా", "ఆ", "ఈ", "naa"],
     ]
 }
 
 /// What the owner may say, in English and one more language: the language picked under Listening.
 public struct Spoken: Sendable {
-    let approvals, refusals, stops, offs, fillers, corrections, follows, unfinished, opens, joins, articles: Set<String>
+    let approvals, refusals, stops, offs, polite, fillers, corrections, follows, unfinished, opens, joins, articles: Set<String>
 
     init(_ code: String) {
         func words(_ list: Words.ByLanguage) -> Set<String> {
             Words.set((list["en"] ?? []) + (code == "en" ? [] : list[code] ?? []))
         }
-        approvals = words(Words.approvals); refusals = words(Words.refusals); stops = words(Words.stops); offs = words(Words.offs)
+        approvals = words(Words.approvals); refusals = words(Words.refusals); stops = words(Words.stops); offs = words(Words.offs); polite = words(Words.polite)
         fillers = words(Words.fillers); corrections = words(Words.corrections); follows = words(Words.follows)
         unfinished = words(Words.unfinished); opens = words(Words.openVerbs); joins = words(Words.joins); articles = words(Words.articles)
     }
 
     private static let all: [String: Spoken] = Dictionary(uniqueKeysWithValues: SpeechLanguage.codes.map { ($0, Spoken($0)) })
-    /// The words for a two-letter language code. A code OsmoDive has no words for gets English only.
+    /// The words for a two-letter language code. A code Sthyra has no words for gets English only.
     public static func language(_ code: String) -> Spoken { all[code] ?? all["en"]! }
     /// The words for the language picked under Listening.
     public static var current: Spoken { language(SpeechLanguage.current.code) }

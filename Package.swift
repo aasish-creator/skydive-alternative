@@ -8,6 +8,7 @@ let package = Package(
         .target(name: "DiveCore"),
         .executableTarget(name: "Dive", dependencies: ["DiveCore"]),
         .testTarget(name: "DiveCoreTests", dependencies: ["DiveCore"]),
+        .testTarget(name: "DiveTests", dependencies: ["Dive", "DiveCore"]),
     ],
     swiftLanguageModes: [.v5]
 )

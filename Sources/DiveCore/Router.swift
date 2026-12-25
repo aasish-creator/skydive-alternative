@@ -6,11 +6,21 @@ public enum Local: Equatable, Sendable {
     case steps([Step])
     case clickLabel(String)
     case clickPointer(count: Int, right: Bool)
+    case media(Media)
+    /// Quits a running app by name, the way its own Quit does.
+    case quit(String)
+    /// Closes the window in front, not only its tab.
+    case closeWindow
     case stop
 }
 
+/// The volume and play keys of the Mac.
+public enum Media: Equatable, Sendable { case louder, quieter, pause, resume, next, previous }
+
 public struct Router {
     private var lastScroll: (at: TimeInterval, lines: Int)?
+    /// Is this an installed app? It settles names with words such as "in" or "for": "open in design", "open cinema for a day".
+    public var isApp: (String) -> Bool = { _ in false }
     public init() {}
 
     static func strip(_ s: String, _ pattern: String) -> String {
@@ -20,7 +30,7 @@ public struct Router {
     public static func clean(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "’", with: "'")
         while let c = s.last, ".!?,".contains(c) { s.removeLast() }
-        return strip(strip(s, #"(?i)^(?:(?:please|hey|okay|ok|can you|could you|now)[, ]+)+"#), #"(?i),? please$"#)
+        return strip(strip(s, #"(?i)^(?:(?:please|hey|okay|ok|can you|could you|now|um+|uh+|erm|oh|so|well|alright|all right|just)[,.!… ]+)+"#), #"(?i),? please$"#)
     }
 
     /// Words that mark a longer task, which belongs to the model.
@@ -71,12 +81,24 @@ public struct Router {
         return nil
     }
 
+    private static let sound = "(volume|sound|music)", song = "(music|song|track|video|movie|podcast|playback)"
+    private static let media: [(pattern: String, key: Media)] = [
+        ("(turn |put )?(the )?\(sound) up( a (bit|little))?|turn up the \(sound)|(raise|increase) the volume|louder", .louder),
+        ("(turn |put )?(the )?\(sound) down( a (bit|little))?|turn down the \(sound)|(lower|reduce|decrease) the volume|quieter", .quieter),
+        ("pause( the| this)?( \(song))?", .pause),
+        ("(resume|unpause)( the| this)?( \(song))?", .resume),
+        ("(play the )?next (song|track)|skip( this| the)? (song|track)", .next),
+        ("(play the )?previous (song|track)", .previous),
+    ]
+
     /// Everything that runs with no AI call, with words to say. The README list is made from this, and a test keeps them the same.
     public static let builtIn: [(say: [String], does: String)] = [
         (["Stop", "cancel", "never mind"], "stops every running request"),
-        (["Open Safari", "open the Notes app"], "opens or switches to an installed app"),
+        (["Open Safari", "open the Notes app", "launch Notes"], "opens or switches to an installed app"),
         (["Open a new tab in Safari", "new window in Chrome", "close the tab in Safari"], "brings that app to the front, then presses the shortcut"),
         (["New tab", "new window", "close this tab", "reopen the closed tab", "next tab", "previous tab"], "presses the shortcut in the app in front"),
+        (["Quit Notes", "close the window"], "quits that app or closes the window in front. It asks first in \"Ask before risky steps\""),
+        (["Volume up", "turn the volume down", "pause", "resume", "next song"], "presses the volume and play keys of the Mac"),
         (["Copy", "paste", "undo", "redo", "select all", "zoom in", "zoom out", "page down", "page up"], "presses the shortcut in the app in front"),
         (["Command W", "Command-Shift-T", "press escape", "press command s"], "presses those keys"),
         (["Scroll down", "scroll up a little", "scroll down a lot"], "scrolls the page"),
@@ -96,9 +118,10 @@ public struct Router {
     }
 
     public mutating func match(_ raw: String, now: TimeInterval) -> Local? {
-        let text = Self.clean(raw), low = text.lowercased()
+        // "Photoshop open cheyyi" is "open Photoshop".
+        let text = Self.clean(Telugu.command(raw) ?? raw), low = text.lowercased()
         guard !text.isEmpty else { return nil }
-        if ["stop", "cancel", "stop it", "never mind", "nevermind"].contains(low) { return .stop }
+        if OpenTalk.kind(raw) == .stop { return .stop }
         func rest(_ verb: String) -> String? {
             low.hasPrefix(verb + " ") ? String(text.dropFirst(verb.count + 1)).trimmingCharacters(in: .whitespaces) : nil
         }
@@ -129,10 +152,19 @@ public struct Router {
         if let steps = Self.shortcut(text, low) { return .steps(steps) }
         if let keys = Self.chord(low) { return .steps([.key(keys)]) }
         if let key = rest("press")?.lowercased(), let keys = Keys.parse(Self.unhyphen(Self.strip(key, #"^the "#))) { return .steps([.key(keys)]) }
-        if let web = Sites.match(text) { return .steps([web]) }
-        if let name = rest("open") {
+        if let hit = Self.media.first(where: { low.range(of: "^(" + $0.pattern + ")$", options: .regularExpression) != nil }) { return .media(hit.key) }
+        if low.range(of: #"^close (the |this |my )?(current |front )?window$"#, options: .regularExpression) != nil { return .closeWindow }
+        if let name = rest("quit") {
             let app = Self.strip(name, #"(?i)^(the|my) | (app|application)$"#)
             guard app.split(separator: " ").count <= 4, !Self.tasky(app),
+                  !["it", "this", "that", "app", "this app", "all", "all apps", "all the apps", "everything"].contains(app.lowercased()) else { return nil }
+            return .quit(app)
+        }
+        if let web = Sites.match(text) { return .steps([web]) }
+        // Speech can also write "Open, Notes" or "Opened Notes".
+        if let name = rest("open up") ?? rest("open") ?? rest("open,") ?? rest("opened") ?? rest("launch") {
+            let app = Self.strip(name, #"(?i)^(the|my) | (app|application)$"#), count = app.split(separator: " ").count
+            guard (count <= 4 && !Self.tasky(app)) || (count <= 6 && isApp(app)),
                   !["it", "this", "tab", "window", "new tab", "a new tab"].contains(app.lowercased()) else { return nil }
             return .steps([.open(app)])
         }

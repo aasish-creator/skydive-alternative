@@ -24,7 +24,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
     private var turns: [String: Turn] = [:]
     private var waiting: [(String, Glimpse?, Turn)] = []
 
-    /// Without a given executable, Codex is looked for at each start, so installing it while OsmoDive runs works.
+    /// Without a given executable, Codex is looked for at each start, so installing it while Sthyra runs works.
     public init(model: String, effort: String, folder: URL, apps: [String] = [], executable: String? = nil) {
         self.model = model.trimmingCharacters(in: .whitespacesAndNewlines); self.effort = effort; self.folder = folder; chosen = executable
         system = Prompt.instructions(apps: apps) + Self.note
@@ -131,7 +131,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
         let on = after.filter { $0.value && Self.tools.contains($0.key) && !(checked && $0.key == "unified_exec") }
         guard after["shell_tool"] == false, on.isEmpty else {
             let version = (Self.run(path, ["--version"]) ?? "this Codex").trimmingCharacters(in: .whitespacesAndNewlines)
-            throw BrainError("I could not switch off the tools in \(version) (\((on.keys.sorted() + (after["shell_tool"] == false ? [] : ["shell_tool"])).joined(separator: ", "))), so I did not start it. OsmoDive is checked with Codex 0.179.")
+            throw BrainError("I could not switch off the tools in \(version) (\((on.keys.sorted() + (after["shell_tool"] == false ? [] : ["shell_tool"])).joined(separator: ", "))), so I did not start it. Sthyra is checked with Codex 0.179.")
         }
         guard let list = Self.run(path, disable + ["mcp", "list", "--json"]),
               let servers = try? JSONSerialization.jsonObject(with: Data(list.utf8)) as? [[String: Any]] else { throw BrainError("I could not read the MCP servers in Codex, so I did not start it.") }
@@ -157,7 +157,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
         buffer = Data(); ready = false
         try p.run()
         process = p; input = stdin.fileHandleForWriting
-        ask("initialize", ["clientInfo": ["name": "osmodive", "title": "OsmoDive", "version": "0.4.0"], "capabilities": ["experimentalApi": true]]) { [weak self] result, error in
+        ask("initialize", ["clientInfo": ["name": "sthyra", "title": "Sthyra", "version": "0.4.0"], "capabilities": ["experimentalApi": true]]) { [weak self] result, error in
             guard let self else { return }
             guard result != nil else { return self.teardown(BrainError(error ?? "Codex did not start.")) }
             self.send(["method": "initialized", "params": [String: Any]()])
@@ -247,7 +247,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
         guard let error else { return nil }
         let text = error["message"] as? String ?? ""
         guard error["codexErrorInfo"] as? String == "modelNotFound" || text.contains("not supported when using Codex with a ChatGPT account") else { return nil }
-        // The name in the message, else the one OsmoDive asked for.
+        // The name in the message, else the one Sthyra asked for.
         let named = text.range(of: #"'[^']{1,60}'"#, options: .regularExpression).map { String(text[$0].dropFirst().dropLast()) }
         return ModelRejected(model: named ?? (model.isEmpty ? nil : model))
     }
@@ -313,7 +313,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
                 buffer.append(more)
             }
         }
-        try send(["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "osmodive", "title": "OsmoDive", "version": "0.4.0"], "capabilities": ["experimentalApi": true]]])
+        try send(["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "sthyra", "title": "Sthyra", "version": "0.4.0"], "capabilities": ["experimentalApi": true]]])
         _ = try reply(1)
         try send(["method": "initialized", "params": [String: Any]()])
         try send(["id": 2, "method": "account/read", "params": ["refreshToken": false]])

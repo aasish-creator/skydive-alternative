@@ -22,13 +22,18 @@ public enum Sites {
     private static let alias = ["twitter": "x", "google maps": "maps", "you tube": "youtube", "insta": "instagram", "git hub": "github",
                                 "linked in": "linkedin", "web": "google", "the web": "google", "internet": "google", "the internet": "google", "online": "google"]
 
-    /// A known site name, or a plain domain such as example.com. Never a path or a full link.
+    /// Endings of files people keep. "Report.pdf" is a file, not a website. Endings many real sites use, such as .ai and .app, are not here.
+    private static let files: Set<String> = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key", "txt", "rtf", "md", "csv", "zip", "dmg", "pkg", "png", "jpg", "jpeg",
+                                             "gif", "heic", "svg", "webp", "tiff", "psd", "indd", "mov", "mkv", "avi", "wav", "aiff", "json", "xml", "html", "htm", "swift", "py", "js", "css"]
+
+    /// A known site name, or a plain domain such as example.com. Never a path, a full link or a file.
     public static func name(_ raw: String) -> String? {
         let s = raw.lowercased().trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " dot ", with: ".")
         let known = alias[s] ?? s
         if table[known] != nil { return known }
         let bare = known.hasPrefix("www.") ? String(known.dropFirst(4)) : known
         if bare.hasSuffix(".com"), table[String(bare.dropLast(4))] != nil { return String(bare.dropLast(4)) }
+        if known == bare, let end = known.split(separator: ".").last, known.contains("."), files.contains(String(end)) { return nil }
         return known.range(of: #"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$"#, options: .regularExpression) != nil ? known : nil
     }
 
@@ -38,6 +43,16 @@ public enum Sites {
         if query.isEmpty { return URL(string: entry.home) }
         let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         return query.addingPercentEncoding(withAllowedCharacters: plain).flatMap { URL(string: entry.search + $0) }
+    }
+
+    /// The words are one search, with no second request in them: not "jazz. Open Notes" or "the weather in Paris and text it to Anna".
+    static func single(_ query: String) -> Bool {
+        if query.range(of: #"(?i)\b(then|and (click|open|play|send|type|scroll|go|find|select|press|show|tell|read|like|follow|message))\b"#, options: .regularExpression) != nil { return false }
+        let parts = Clauses.split("search " + query)
+        guard parts.count > 1 else { return true }
+        // "How to set up and start a business" is one question. "How to write a letter, and send it to Bob" is not.
+        guard query.range(of: #"(?i)^(how|what|why|when|where|who|which)\b"#, options: .regularExpression) != nil, parts.allSatisfy({ $0.joiner == .start || $0.joiner == .and }) else { return false }
+        return parts.dropFirst().allSatisfy { $0.key.range(of: #"\b(it|this|that|them)\b"#, options: .regularExpression) == nil }
     }
 
     /// Apps with a search address of their own, so a search in them needs no AI and no Return key.
@@ -50,7 +65,7 @@ public enum Sites {
         guard let site = own[bundle] else { return nil }
         let query = Router.clean(raw).replacingOccurrences(of: #"(?i)^(search|look up)( for)? "#, with: "", options: .regularExpression)
         // "In my playlist", "that song" and longer tasks need the screen.
-        guard query != Router.clean(raw), !query.isEmpty, query.count <= 80, url(site, query) != nil,
+        guard query != Router.clean(raw), !query.isEmpty, query.count <= 80, url(site, query) != nil, single(query),
               query.range(of: #"(?i)^(for|my|this|that|it|the same|something|another)\b|\b(in|on|from|by) (my|this|that|the|here)\b|\b(then|and (click|open|play|send|type|scroll|go|find|select|press|show|tell|read|like|follow|message|add|save))\b|[;:!?]"#,
                           options: .regularExpression) == nil else { return nil }
         return .web(site, query)
@@ -65,8 +80,7 @@ public enum Sites {
         }
         func step(_ site: String, _ query: String) -> Step? {
             guard let site = name(site) else { return nil }
-            let long = query.range(of: #"(?i)\b(then|and (click|open|play|send|type|scroll|go|find|select|press|show|tell|read|like|follow|message))\b"#, options: .regularExpression) != nil
-            return long || url(site, query) == nil ? nil : .web(site, query)
+            return !single(query) || url(site, query) == nil ? nil : .web(site, query)
         }
         if let g = groups(#"(?:search|find|look up) (?:on |in )?(.+?) for (.+)"#), let s = step(g[0], g[1]) { return s }
         if let g = groups(#"(?:search|find|look up) (?:for )?(.+) (?:on|in) (.+?)"#), let s = step(g[1], g[0]) { return s }

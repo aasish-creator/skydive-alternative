@@ -64,7 +64,13 @@ actor Screen {
     ]
     private let system = AXUIElementCreateSystemWide()
 
-    init() { AXUIElementSetMessagingTimeout(system, 0.25) }
+    /// Reads and presses nothing, in tests. macOS would ask for Accessibility in the name of whatever runs them.
+    private let blind: Bool
+
+    init(blind: Bool = false) {
+        self.blind = blind
+        if !blind { AXUIElementSetMessagingTimeout(system, 0.25) }
+    }
 
     static func isBrowser(_ bundle: String) -> Bool {
         bundle.range(of: #"^(com\.brave\.Browser|com\.google\.Chrome|org\.chromium|com\.microsoft\.edgemac|com\.vivaldi|com\.operasoftware|company\.thebrowser|ai\.perplexity\.comet)"#, options: .regularExpression) != nil
@@ -72,6 +78,7 @@ actor Screen {
 
     /// Browsers and Electron apps build their control list only when asked, each with its own switch.
     func prepare(_ pid: pid_t, _ bundle: String, force: Bool = false) {
+        guard !blind else { return }
         if force || Self.isBrowser(bundle) || bundle == "com.spotify.client" {
             AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
             return
@@ -88,13 +95,17 @@ actor Screen {
             .filter { copy($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole }.map(Win.init)
     }
 
-    /// Test mode only: presses the close button of a window the test opened.
-    func close(_ w: Win) { if let b = element(w.element, kAXCloseButtonAttribute) { AXUIElementPerformAction(b, kAXPressAction as CFString) } }
+    /// Presses the window's own close button, so the app still asks about unsaved work. False when it has none.
+    @discardableResult func close(_ w: Win) -> Bool {
+        guard let b = element(w.element, kAXCloseButtonAttribute) else { return false }
+        return AXUIElementPerformAction(b, kAXPressAction as CFString) == .success
+    }
 
     func exists(_ front: Front) -> Bool { front.window.map { copy($0.element, kAXRoleAttribute) != nil } ?? false }
 
     /// Brings one window to the front, also over another window of the same app.
     func raise(_ front: Front) {
+        guard !blind else { return }
         if let w = front.window?.element {
             AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
             AXUIElementPerformAction(w, kAXRaiseAction as CFString)
@@ -123,10 +134,32 @@ actor Screen {
 
     func place(_ w: Win) -> CGRect? { rect(read(w.element, [kAXPositionAttribute, kAXSizeAttribute]), 0) }
 
+    /// What is at a point, as a click would find it. macOS may answer with Sthyra's own overlay, which lets clicks through.
+    /// Only then the programs under it are asked, front to back.
+    private func hitTest(_ point: CGPoint) -> AXUIElement? {
+        guard !blind else { return nil }
+        func ask(_ whom: AXUIElement) -> AXUIElement? {
+            var found: AXUIElement?
+            return AXUIElementCopyElementAtPosition(whom, Float(point.x), Float(point.y), &found) == .success ? found : nil
+        }
+        let top = ask(system)
+        var owner: pid_t = 0
+        guard let top, AXUIElementGetPid(top, &owner) == .success, owner == getpid(), OverlayPlace.shared.passes(point),
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return top }
+        for w in list {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(), (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
+                  let bounds = w[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point) else { continue }
+            // macOS draws the menu bar itself, but the menus in it are the front app's.
+            let menuBar = w[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.mainMenuWindow))
+            return ask(AXUIElementCreateApplication(menuBar ? NSWorkspace.shared.frontmostApplication?.processIdentifier ?? pid : pid))
+        }
+        return top
+    }
+
     /// The program that would get a click here.
     func owner(_ point: CGPoint) -> pid_t? {
-        var found: AXUIElement?, pid: pid_t = 0
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success, let found, AXUIElementGetPid(found, &pid) == .success else { return nil }
+        var pid: pid_t = 0
+        guard let found = hitTest(point), AXUIElementGetPid(found, &pid) == .success else { return nil }
         return pid
     }
 
@@ -231,8 +264,7 @@ actor Screen {
 
     enum Hit { case clear, covered, otherApp }
     func hit(_ node: AXUIElement, at point: CGPoint, pid: pid_t) -> Hit {
-        var found: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success, var walk = found else { return .covered }
+        guard var walk = hitTest(point) else { return .covered }
         var owner: pid_t = 0
         AXUIElementGetPid(walk, &owner)
         if owner == getpid() { return .covered }
@@ -245,10 +277,31 @@ actor Screen {
         return .covered
     }
 
+    /// Whether down at one point and up at the other is a click on one thing, also when that thing is not on the list.
+    func onOnePress(_ a: CGPoint, _ b: CGPoint) -> Bool {
+        guard let one = pressable(a), let two = pressable(b) else { return false }
+        return CFEqual(one, two)
+    }
+    func canPress(_ point: CGPoint) -> Bool { pressable(point) != nil }
+    /// A canvas that listens for clicks also says it can be pressed. Only something the size of a button or a row counts.
+    private func pressable(_ point: CGPoint) -> AXUIElement? {
+        let most: CGFloat = 160
+        guard var walk = hitTest(point) else { return nil }
+        for _ in 0..<5 {
+            guard let role = copy(walk, kAXRoleAttribute) as? String, role != kAXWindowRole, role != "AXWebArea" else { return nil }
+            var actions: CFArray?
+            if AXUIElementCopyActionNames(walk, &actions) == .success, (actions as? [String])?.contains(kAXPressAction) == true {
+                return rect(read(walk, [kAXPositionAttribute, kAXSizeAttribute]), 0).map { min($0.width, $0.height) <= most } == true ? walk : nil
+            }
+            guard let up = element(walk, kAXParentAttribute) else { return nil }
+            walk = up
+        }
+        return nil
+    }
+
     /// What is under a point: a control the owner can use, and the words there. Never what is inside a text field.
     func under(_ point: CGPoint, pid: pid_t) -> (item: Item?, text: String)? {
-        var found: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success, var walk = found else { return nil }
+        guard var walk = hitTest(point) else { return nil }
         var owner: pid_t = 0
         AXUIElementGetPid(walk, &owner)
         guard owner == pid else { return nil }
@@ -268,6 +321,24 @@ actor Screen {
             walk = up
         }
         return item == nil && text.isEmpty ? nil : (item, String(text.prefix(300)))
+    }
+
+    /// The address in the front window of a browser, and whether it says that the page has loaded. Nil when it shows no page yet, or does not say.
+    /// It never leaves the Mac: it is only compared with the one from before.
+    func page(_ pid: pid_t) -> (address: String, loaded: Bool)? {
+        guard let window = window(Front(pid: pid, name: "", bundle: "")) else { return nil }
+        let deadline = ContinuousClock.now + .milliseconds(80)
+        var queue = [window], i = 0
+        while i < queue.count, i < 600, .now < deadline {
+            let v = read(queue[i], [kAXRoleAttribute, kAXChildrenAttribute, kAXURLAttribute, "AXLoaded"])
+            i += 1
+            if v[0] as? String == "AXWebArea" {
+                guard let address = (v[2] as? URL)?.absoluteString, let loaded = v[3] as? Bool else { return nil }
+                return (address, loaded)
+            }
+            queue += (v[1] as? [AXUIElement] ?? []).prefix(40)
+        }
+        return nil
     }
 
     func title(_ pid: pid_t) -> String {
@@ -419,11 +490,12 @@ actor Screen {
 
     private func read(_ node: AXUIElement, _ keys: [String]) -> [AnyObject?] {
         var out: CFArray?
-        guard AXUIElementCopyMultipleAttributeValues(node, keys as CFArray, [], &out) == .success,
+        guard !blind, AXUIElementCopyMultipleAttributeValues(node, keys as CFArray, [], &out) == .success,
               let values = out as? [AnyObject], values.count == keys.count else { return Array(repeating: nil, count: keys.count) }
         return values
     }
     private func copy(_ node: AXUIElement, _ key: String) -> AnyObject? {
+        guard !blind else { return nil }
         var out: CFTypeRef?
         return AXUIElementCopyAttributeValue(node, key as CFString, &out) == .success ? out : nil
     }
@@ -442,4 +514,24 @@ actor Screen {
 
 extension Duration {
     var ms: Double { Double(components.seconds) * 1000 + Double(components.attoseconds) / 1e15 }
+}
+
+/// Where Sthyra's overlay floats while it lets clicks through, for the check of what a click would hit. Counted from the top left, as clicks are.
+final class OverlayPlace: @unchecked Sendable {
+    static let shared = OverlayPlace()
+    private let lock = NSLock()
+    private var overlay: CGRect?, window = CGRect.null
+
+    /// Frames as AppKit gives them, counted from the bottom left.
+    @MainActor func set(_ overlay: CGRect?, window: CGRect) {
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        func flip(_ r: CGRect) -> CGRect { r.isNull ? r : CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height) }
+        lock.lock(); self.overlay = overlay.map(flip); self.window = flip(window); lock.unlock()
+    }
+
+    /// The overlay is over this point, and Sthyra's own window is not.
+    func passes(_ point: CGPoint) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return overlay?.contains(point) == true && !window.contains(point)
+    }
 }

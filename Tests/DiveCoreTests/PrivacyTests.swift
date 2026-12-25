@@ -3,7 +3,7 @@ import Testing
 @testable import DiveCore
 
 @Test func privateModeIsOffUntilTheOwnerTurnsItOn() {
-    // A copy that updates has no stored answer. Usage data and update checks must go on as before.
+    // A copy that updates has no stored answer. Everything must go on as before.
     #expect(!Privacy.isOn(nil, environment: [:]))
     #expect(!Privacy.isOn(false, environment: [:]))
     #expect(!Privacy.isOn("no", environment: [:]))
@@ -11,10 +11,10 @@ import Testing
 }
 
 @Test func privacyEnvironmentOnlyMakesItStricter() {
-    #expect(Privacy.isOn(false, environment: ["OSMODIVE_PRIVATE": "1"]))
-    #expect(Privacy.isOn(nil, environment: ["OSMODIVE_PRIVATE": " TRUE "]))
-    #expect(Privacy.isOn(true, environment: ["OSMODIVE_PRIVATE": "0"]))
-    #expect(!Privacy.isOn(false, environment: ["OSMODIVE_PRIVATE": "0"]))
+    #expect(Privacy.isOn(false, environment: ["STHYRA_PRIVATE": "1"]))
+    #expect(Privacy.isOn(nil, environment: ["STHYRA_PRIVATE": " TRUE "]))
+    #expect(Privacy.isOn(true, environment: ["STHYRA_PRIVATE": "0"]))
+    #expect(!Privacy.isOn(false, environment: ["STHYRA_PRIVATE": "0"]))
 }
 
 /// The switch says what still leaves, and never that nothing does.

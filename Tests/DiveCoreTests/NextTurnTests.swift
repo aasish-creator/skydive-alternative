@@ -23,9 +23,12 @@ private final class FakeScreen {
     // 100 ms, a read, 70 ms, a read.
     let quick = try await FakeScreen(scan: 40, changes: [10]).run(early: false)
     #expect(quick.settled == 250 && quick.reads == 2 && quick.end == 1)
-    // A screen that never stops changing still ends after nine reads.
+    // A screen that never stops changing is taken as it is, after about 0.7 s. It was 1.1 s.
     let busy = try await FakeScreen(scan: 40, changes: Array(stride(from: 0.0, to: 5000, by: 30))).run(early: false)
-    #expect(busy.reads == 9)
+    #expect(busy.reads == 7 && busy.settled == 800)
+    // A slow read counts as part of the time between two reads: 100, 150, 15, 150. It was 470 ms.
+    let slow = try await FakeScreen(scan: 150, changes: [10]).run(early: false)
+    #expect(slow.settled == 415 && slow.end == 1)
 }
 
 @Test func theFirstReadOfAChangedScreenGoesOutEarly() async throws {

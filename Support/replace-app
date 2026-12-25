@@ -1,0 +1,25 @@
+#!/bin/zsh
+# Support/replace-app <new app> <installed app>: puts the new app in place of the installed one. The new copy is complete and
+# its signature is checked before the running app is closed, so a full disk or a bad build leaves the old one working.
+set -e
+fresh="$1" dest="$2"
+[ -d "$fresh" ] && [[ "$dest" == /*.app ]] || { echo "Usage: Support/replace-app <new app> <installed app>" >&2; exit 2; }
+new="${dest:h}/.${dest:t:r}-new.app" old="${dest:h}/.${dest:t:r}-old.app"
+# An install that broke off half way: the old app is still there under its other name.
+if [ ! -e "$dest" ] && [ -d "$old" ]; then mv "$old" "$dest"; fi
+rm -rf "$new" "$old"
+if ! ditto "$fresh" "$new" || ! codesign --verify --strict "$new"; then
+  rm -rf "$new"
+  echo "The new copy is not complete, so nothing was changed. The installed app still works." >&2
+  exit 1
+fi
+running="^${dest//./\\.}/Contents/MacOS/"
+pkill -f "$running" || true
+for _ in {1..50}; do pgrep -f "$running" >/dev/null || break; sleep 0.1; done
+if [ -e "$dest" ]; then mv "$dest" "$old"; fi
+if ! mv "$new" "$dest"; then
+  if [ -d "$old" ]; then mv "$old" "$dest"; fi
+  echo "The new copy could not be put in place. The old one is back." >&2
+  exit 1
+fi
+rm -rf "$old"

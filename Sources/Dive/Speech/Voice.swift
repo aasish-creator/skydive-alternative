@@ -23,12 +23,12 @@ final class Voice {
     private var activeSpeech = false
     private var precedingText = ""
     private var preferLegacy = false
-    private var pending = false      // Parakeet is still working on the final text
+    private var pending = false      // the final ear is still working on the text
     private var appleText: String?   // Apple's final text, kept as the backup
-    private var useParakeet = false
+    private var useEar = false
 
-    /// Set before start. Nil means Apple only.
-    var parakeet: Parakeet?
+    /// Writes the final words: Parakeet, or a speech service for Telugu. Set before start. Nil means Apple only.
+    var ear: (any FinalEar)?
     /// Which engine produced the last phrase.
     private(set) var heardBy = ""
 
@@ -40,6 +40,20 @@ final class Voice {
     var onStop: () -> Void = {}
     var onError: (String) -> Void = { _ in }
     var onReady: () -> Void = {}
+    /// macOS asked for the microphone or Speech Recognition for the first time, both are allowed now, and the key is up again.
+    var onAllowed: () -> Void = {}
+
+    /// Asks macOS for the microphone and then for Speech Recognition. macOS shows each question only once ever.
+    static func access() async -> (mic: Bool, speech: Bool) {
+        let first = AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
+        let mic = await AVCaptureDevice.requestAccess(for: .audio)
+        if first { Usage.setup("mic", mic ? "done" : "failed", kind: mic ? nil : "denied") }
+        guard mic else { return (false, false) }
+        let speech = await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+        return (true, speech == .authorized)
+    }
     var onSpeechBegan: () -> Void = {}
     var onSpeechEnded: () -> Void = {}
     var onHoldFinished: () -> Void = {}
@@ -50,26 +64,27 @@ final class Voice {
         stop()
         hold = holdToTalk
         // With no Apple dictation for the language, Parakeet answers questions too: there is nothing else to hear them.
-        useParakeet = parakeet != nil && holdToTalk && (!appleOnly || !AppleSpeech.hearsOnDevice(locale))
-        if useParakeet { parakeet?.begin() }
+        useEar = ear != nil && holdToTalk && (!appleOnly || !AppleSpeech.hearsOnDevice(locale))
+        if useEar, let why = ear?.blocked { return fail(why) }
+        if useEar { ear?.begin() }
         onsetTime = nil
         lastVoiceActivity = nil
         let id = generation
         startup = Task { [weak self] in
             guard !Task.isCancelled else { return }
-            let first = AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
-            let allowed = await AVCaptureDevice.requestAccess(for: .audio)
-            if first { Usage.setup("mic", allowed ? "done" : "failed", kind: allowed ? nil : "denied") }
-            guard let self, id == self.generation else { return }
-            guard allowed else {
-                self.fail("Enable Microphone for OsmoDive under Privacy & Security.")
+            let asking = AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined || SFSpeechRecognizer.authorizationStatus() == .notDetermined
+            // Both questions come now, even when the owner lets the key go to answer the first one.
+            let allowed = await Self.access()
+            guard let self else { return }
+            guard id == self.generation else {
+                if asking, allowed.mic, allowed.speech, self.startup == nil { self.onAllowed() }
                 return
             }
-            let auth = await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+            guard allowed.mic else {
+                self.fail("Enable Microphone for Sthyra under Privacy & Security.")
+                return
             }
-            guard id == self.generation else { return }
-            guard auth == .authorized else {
+            guard allowed.speech else {
                 self.fail("Allow Speech Recognition in Privacy & Security to use voice.")
                 return
             }
@@ -101,7 +116,7 @@ final class Voice {
         }
         if let backend {
             source = backend
-        } else if hold, useParakeet, Parakeet.installed, !AppleSpeech.hearsOnDevice(self.locale) {
+        } else if hold, useEar, ear?.worksAlone == true, !AppleSpeech.hearsOnDevice(self.locale) {
             source = HeardLater(report: callback)
         } else {
             source = try LocalDictation(locale: locale, report: callback)
@@ -165,8 +180,8 @@ final class Voice {
         {
             stop()
             hold = holdToTalk
-            useParakeet = parakeet != nil && holdToTalk
-            if useParakeet { parakeet?.begin() }
+            useEar = ear != nil && holdToTalk
+            if useEar { ear?.begin() }
             onsetTime = nil
             lastVoiceActivity = nil
             let id = generation
@@ -204,7 +219,7 @@ final class Voice {
             }
             guard generation == id else { return }
         }
-        if useParakeet { parakeet?.append(block.buffer) }
+        if useEar { ear?.append(block.buffer) }
         try source?.append(block)
         guard !hold, !text.isEmpty else { return }
         // Catch up with queued microphone data before dispatching. A correction
@@ -277,11 +292,12 @@ final class Voice {
         if generation == id { onHoldFinished() }
     }
 
-    /// Parakeet answered, or gave up. Silence never becomes words: one of the
+    /// The final ear answered, or gave up. Silence never becomes words: one of the
     /// level meter and Apple must also have heard speech.
     private func settle(_ words: String?) {
         pending = false
-        if let words, !words.isEmpty, words.count <= 1400, onsetTime != nil || !text.isEmpty { return deliver(words, by: "parakeet") }
+        if let words, !words.isEmpty, words.count <= 1400, onsetTime != nil || !text.isEmpty { return deliver(words, by: ear?.name ?? "") }
+        if words == nil, let why = ear?.problem, appleText?.isEmpty ?? true { return fail(why) }
         if let appleText { return deliver(appleText, by: "apple") }
         // Apple is still working. Its own result or the drain timeout ends this.
     }
@@ -307,7 +323,7 @@ final class Voice {
         }
         let id = generation
         drainTimeout = Task { [weak self] in
-            try? await sleepMS(2500)
+            try? await sleepMS(self?.useEar == true ? self?.ear?.patience ?? 2500 : 2500)
             guard !Task.isCancelled, let self, self.generation == id else { return }
             self.fail("Couldn’t confirm the last words. Please repeat the instruction.")
         }
@@ -315,11 +331,11 @@ final class Voice {
 
     private func finishAudio() {
         endSpeech()
-        if useParakeet, let parakeet {
+        if useEar, let ear {
             pending = true
-            let id = generation
+            let id = generation, silent = onsetTime == nil && text.isEmpty && ear.leavesMac
             Task { [weak self] in
-                let words = await parakeet.finish()
+                let words = silent ? "" : await ear.finish()
                 if let self, self.generation == id { self.settle(words) }
             }
         }
@@ -366,8 +382,8 @@ final class Voice {
         releasing = false
         pending = false
         appleText = nil
-        useParakeet = false
-        parakeet?.giveUp()
+        useEar = false
+        ear?.giveUp()
         resetTurn()
     }
 }

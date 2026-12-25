@@ -125,8 +125,9 @@ private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [St
 @Test func claudeKeyChoiceUsesAnthropicsOwnFormat() throws {
     let choice = ModelChoice.claudeKey()
     #expect(choice.isClaudeKey); #expect(choice.keyName == "api.anthropic.com")
-    // Sonnet first, as on the Claude plan. Haiku stays a choice.
-    #expect(choice.model == "claude-sonnet-5-5"); #expect(AnthropicSession.quickModels == ["claude-sonnet-5-5", "claude-haiku-5-5"])
+    // Sonnet first, as on the Claude plan. Every other model stays a choice.
+    #expect(choice.model == "claude-sonnet-5-6"); #expect(choice.strong == "claude-opus-5-6")
+    #expect(ClaudeModel.current.map(\.id) == ["claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2", "claude-haiku-5-5"])
     #expect(ModelChoice.claudeKey(model: "claude-haiku-5-5").model == "claude-haiku-5-5")
     #expect(!ModelChoice(.api, address: "https://api.openai.com/v1", model: "m").isClaudeKey)
     #expect(!ModelChoice(.claude).isClaudeKey)
@@ -140,13 +141,60 @@ private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [St
 @Test func claudePlanQuickLanesDefaultToSonnet() throws {
     let folder = FileManager.default.temporaryDirectory
     let b = try ModelChoice(.claude).brains(folder: folder, apps: [], key: nil)
-    #expect((b.fast as? ClaudeSession)?.model == "claude-sonnet-5-5"); #expect((b.spare as? ClaudeSession)?.model == "claude-sonnet-5-5")
-    #expect((b.strong as? ClaudeSession)?.model == "claude-opus-5-5")
+    #expect((b.fast as? ClaudeSession)?.model == "claude-sonnet-5-6"); #expect((b.spare as? ClaudeSession)?.model == "claude-sonnet-5-6")
+    #expect((b.strong as? ClaudeSession)?.model == "claude-opus-5-6")
     let haiku = try ModelChoice(.claude, model: "claude-haiku-5-5").brains(folder: folder, apps: [], key: nil)
-    #expect((haiku.fast as? ClaudeSession)?.model == "claude-haiku-5-5"); #expect((haiku.strong as? ClaudeSession)?.model == "claude-opus-5-5")
+    #expect((haiku.fast as? ClaudeSession)?.model == "claude-haiku-5-5"); #expect((haiku.strong as? ClaudeSession)?.model == "claude-opus-5-6")
+    // Both lanes can be any Claude model.
+    let own = try ModelChoice(.claude, model: "claude-opus-5-6", strong: "claude-fable-5-2").brains(folder: folder, apps: [], key: nil)
+    #expect((own.fast as? ClaudeSession)?.model == "claude-opus-5-6"); #expect((own.strong as? ClaudeSession)?.model == "claude-fable-5-2")
     // Choices saved before this change have an empty model and get the default.
     let old = try JSONDecoder().decode(ModelChoice.self, from: Data(#"{"kind":"claude","address":"","model":"","strong":""}"#.utf8))
-    #expect((try old.brains(folder: folder, apps: [], key: nil).fast as? ClaudeSession)?.model == "claude-sonnet-5-5")
+    #expect((try old.brains(folder: folder, apps: [], key: nil).fast as? ClaudeSession)?.model == "claude-sonnet-5-6")
+}
+
+@Test func claudeModelsAreAskedToAnswerAtOnce() {
+    // These can skip thinking, and each takes its own setting for it.
+    #expect(ClaudeModel.haste("claude-haiku-5-5") == .off(["type": "disabled"]))
+    #expect(ClaudeModel.haste("claude-sonnet-5-5") == .off(["type": "between_tools"]))
+    #expect(ClaudeSession.pace("claude-sonnet-5-5", quick: true).environment == ["MAX_THINKING_TOKENS": "0"])
+    // These always think. Anthropic refuses a request that switches it off, so they get the lowest effort.
+    for id in ["claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1"] {
+        #expect(ClaudeModel.haste(id) == .low, "\(id)")
+        #expect(ClaudeSession.pace(id, quick: true).arguments == ["--effort", "low"], "\(id)"); #expect(ClaudeSession.pace(id, quick: true).environment.isEmpty, "\(id)")
+        let body = AnthropicSession.body(model: id, system: "rules", turn: "t", picture: nil, strong: false, stream: true)
+        #expect(body["thinking"] == nil, "\(id)"); #expect((body["output_config"] as? [String: String])?["effort"] == "low", "\(id)")
+    }
+    #expect(ClaudeSession.pace("claude-haiku-5-5", quick: false).arguments == ["--effort", "low"])
+    #expect(ClaudeModel.title("claude-sonnet-5-6") == "Sonnet 5.6"); #expect(ClaudeModel.title("claude-new-9") == "claude-new-9")
+}
+
+/// A stand-in for Claude Code that answers one turn with the given lines.
+private func fakeClaude(_ lines: [String]) throws -> String {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("fake-claude-\(UUID().uuidString)")
+    try ("#!/bin/sh\nread turn\n" + lines.map { "echo '\($0)'" }.joined(separator: "\n") + "\nread more\n").write(to: file, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+    return file.path
+}
+
+@Test func claudeRetryBeforeTheFirstStepStartsOver() async throws {
+    let start = #"{"type":"stream_event","event":{"type":"message_start"}}"#, end = #"{"type":"result","is_error":false}"#
+    func words(_ s: String) -> String { #"{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"\#(s)"}}}"# }
+    func run(_ lines: [String]) async throws -> (lines: [String], error: String?) {
+        let program = try fakeClaude(lines); defer { try? FileManager.default.removeItem(atPath: program) }
+        let s = ClaudeSession(model: "claude-sonnet-5-6", quick: true, folder: FileManager.default.temporaryDirectory, program: program); defer { s.stop() }
+        var out: [String] = []
+        do { for try await l in s.lines(for: "t", picture: nil) { out.append(l) } } catch { return (out, error.localizedDescription) }
+        return (out, nil)
+    }
+    // Nothing was handed out yet, so the second answer is the answer. The half step of the first one is dropped.
+    // `echo` turns \\n into the JSON escape for a new line.
+    let nl = #"\\n"#
+    let clean = try await run([start, words("open No"), start, words("open Notes\(nl)done"), end])
+    #expect(clean.lines == ["open Notes", "done"]); #expect(clean.error == nil)
+    // A step was handed out and may have run, so the turn ends instead of doing it twice.
+    let late = try await run([start, words("open Notes\(nl)cli"), start, words("open Notes\(nl)done"), end])
+    #expect(late.lines == ["open Notes"]); #expect(late.error?.contains("broke off") == true)
 }
 
 @Test func promptAsksForAnEndAndNoBlindTyping() {

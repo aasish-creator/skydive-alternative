@@ -70,7 +70,7 @@ final class MonoAt {
     /// Requests the model started, how they ended, and the ones whose call already returned.
     private var mine = Set<Int>(), results: [Int: (line: String, failed: Bool)] = [:], handedOff = Set<Int>()
     private var cancelled = Set<String>()
-    /// The owner holds right Option: that request uses OsmoDive's own speech, so the model does not hear it.
+    /// The owner holds right Option: that request uses Sthyra's own speech, so the model does not hear it.
     private var holding = false
 
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -82,7 +82,7 @@ final class MonoAt {
         guard choice.provider != .local else { return }
         stop(nil)
         self.engine = engine; provider = choice.provider
-        // One microphone user at a time. Hands-free is OsmoDive's own speech.
+        // One microphone user at a time. Hands-free is Sthyra's own speech.
         if engine.handsFree { engine.setHandsFree(false) }
         live = true
         show("Connecting to \(choice.provider.title)")
@@ -90,12 +90,12 @@ final class MonoAt {
         let gen = generation
         engine.onEnded = { [weak self] id, line, failed in self?.ended(id, line, failed) }
         engine.$listening.sink { [weak self] on in self?.holding = on }.store(in: &bag)
-        engine.$handsFree.dropFirst().sink { [weak self] on in if on, self?.live == true { self?.stop("Voice conversation ended. Hands-free uses OsmoDive's own speech.") } }.store(in: &bag)
+        engine.$handsFree.dropFirst().sink { [weak self] on in if on, self?.live == true { self?.stop("Voice conversation ended. Hands-free uses Sthyra's own speech.") } }.store(in: &bag)
         Task { [weak self] in
             do {
                 let key = KeyStore.read(choice.provider.host)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if key.isEmpty, choice.provider != .elevenlabs { throw VoiceError("Paste your \(choice.provider.company) API key first.") }
-                guard await AVCaptureDevice.requestAccess(for: .audio) else { throw DiveError("Enable Microphone for OsmoDive under Privacy & Security.") }
+                guard await AVCaptureDevice.requestAccess(for: .audio) else { throw DiveError("Enable Microphone for Sthyra under Privacy & Security.") }
                 var request: URLRequest
                 if choice.provider == .elevenlabs, !key.isEmpty {
                     let (data, response) = try await URLSession(configuration: .ephemeral).data(for: VoiceWire.signedURLRequest(agent: choice.agent, key: key))
@@ -192,7 +192,7 @@ final class MonoAt {
             switch event {
             case .ready:
                 guard audio == nil else { continue }
-                do { try startAudio(); show("\(provider.title) is listening. Double-tap right Option to end.") }
+                do { try startAudio(); show("\(provider.title) is listening. Double-tap \(engine?.talkKey.shortcut.name ?? "the talk key") to end.") }
                 catch { stop("\(provider.title): \(error.localizedDescription)") }
             case .audio(let data, let rate): gate.responded(); play(data, rate)
             case .interrupted: hush()

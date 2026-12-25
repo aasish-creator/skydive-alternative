@@ -24,9 +24,15 @@ import SwiftUI
     /// The Parakeet helper answered.
     var speechReady: Bool { get }
     func setUpSpeech()
-    /// The language OsmoDive listens in.
+    /// Picks up a speech model that was installed outside the window, such as from Terminal.
+    func noticeSpeech()
+    /// The language Sthyra listens in.
     var language: SpeechLanguage { get }
     func setLanguage(_ language: SpeechLanguage)
+    /// The company whose key is missing to hear the chosen language. Nil when this Mac hears it, or the key is saved.
+    var hearingKeyMissing: String? { get }
+    /// After the owner picks another speech service or saves a key.
+    func noticeHearing()
     var ai: ModelChoice { get }
     func use(_ choice: ModelChoice) throws
     /// Why the chosen model did not work, such as a model the ChatGPT plan does not offer.
@@ -47,7 +53,16 @@ import SwiftUI
 }
 
 extension DiveModel {
+    func noticeSpeech() {}
     var doubleTapHint: String { "Double-tap \(talkKey.shortcut.short) to switch hands-free on or off from anywhere." }
+    /// Parakeet would help, and is not here. Telugu does not use it.
+    var needsSpeech: Bool { SpeechSetup.supported && !speechInstalled && !language.online }
+    /// Hands-free can be switched on.
+    var canHandsFree: Bool { speechInstalled && !language.online }
+    /// What hands-free still needs, or `ready`.
+    func handsFreeLine(_ ready: String) -> String {
+        language.online ? "Does not hear \(language.english) yet. Hold \(talkKey.shortcut.short) and speak." : speechInstalled ? ready : "Needs Parakeet speech first."
+    }
 }
 
 extension Engine: DiveModel {
@@ -57,8 +72,8 @@ extension Engine: DiveModel {
     /// With a voice model connected, the double tap starts a conversation with it (see toggleHands in main.swift).
     var doubleTapHint: String {
         let p = VoiceChoice.saved.provider
-        return p == .local ? "Double-tap right ⌥ to switch hands-free on or off from anywhere."
-            : "Double-tap right ⌥ to start or end a conversation with \(p.title). Hands-free here stays OsmoDive's own speech."
+        return p == .local ? "Double-tap \(talkKey.shortcut.short) to switch hands-free on or off from anywhere."
+            : "Double-tap \(talkKey.shortcut.short) to start or end a conversation with \(p.title). Hands-free here stays Sthyra's own speech."
     }
     func toggleVoice() { VoiceLink.shared.toggle(self) }
     func voiceKeySaved(_ provider: VoiceProvider) -> Bool { provider.host.flatMap { KeyStore.read($0) }.map { !$0.isEmpty } ?? false }
@@ -78,6 +93,8 @@ extension Engine: DiveModel {
     @Published var ai = ModelChoice(.claude)
     @Published var language = SpeechLanguage.english
     func setLanguage(_ language: SpeechLanguage) { self.language = language }
+    @Published var hearingKeyMissing: String?
+    func noticeHearing() {}
     @Published var aiProblem: String?
     @Published var instant = false
     @Published var simultaneous = true
@@ -98,11 +115,12 @@ extension Engine: DiveModel {
     func use(_ choice: ModelChoice) throws { ai = choice; aiProblem = nil }
 }
 
-/// The macOS switches OsmoDive needs. Read every second while the window is open.
+/// The macOS switches Sthyra needs. Read every second while the window is open.
 struct Permissions {
     var trusted: Bool
     var sees: Bool
-    var hears: (note: String, pane: String)?
+    /// What is missing to hear the owner, and where to allow it. With no pane macOS was never asked, so a button here can ask.
+    var hears: (note: String, pane: String?)?
 
     @MainActor static func now() -> Permissions { Permissions(trusted: AXIsProcessTrusted(), sees: Look.allowed, hears: hearing()) }
 
@@ -111,11 +129,12 @@ struct Permissions {
         Permissions(trusted: AXIsProcessTrusted(), sees: lookingAtPictures ? Look.allowed : before.sees, hears: hearing())
     }
 
-    /// Microphone and Speech Recognition. Nil when both are allowed or not asked yet.
-    static func hearing() -> (note: String, pane: String)? {
+    /// Microphone and Speech Recognition. Nil when both are allowed.
+    static func hearing() -> (note: String, pane: String?)? {
         let mic = AVCaptureDevice.authorizationStatus(for: .audio), speech = SFSpeechRecognizer.authorizationStatus()
-        if mic == .denied || mic == .restricted { return ("The microphone is off for OsmoDive.", "Privacy_Microphone") }
-        if speech == .denied || speech == .restricted { return ("Speech Recognition is off for OsmoDive.", "Privacy_SpeechRecognition") }
+        if mic == .denied || mic == .restricted { return ("The microphone is off for Sthyra.", "Privacy_Microphone") }
+        if speech == .denied || speech == .restricted { return ("Speech Recognition is off for Sthyra.", "Privacy_SpeechRecognition") }
+        if mic == .notDetermined || speech == .notDetermined { return ("macOS asks for the microphone and for Speech Recognition. Allow both.", nil) }
         return nil
     }
 }

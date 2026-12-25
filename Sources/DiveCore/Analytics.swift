@@ -4,15 +4,14 @@ import Foundation
 /// It never holds what the owner said, typed or saw. Only the keys and values in `Analytics.rules` leave the Mac,
 /// and only while the owner allows it. The README lists every event ("Privacy and analytics").
 public enum Analytics {
-    /// The PostHog project key. It is a public ingestion key by PostHog's design: it can only add events, never read them.
-    /// A build can set its own with the `OsmoDivePostHogKey` entry in Info.plist.
-    public static let projectKey = "phc_DoNxPSLsPmXtzX4HbZ7Z4LE4P37P7AKyo6HbkRoKbcz8"
+    /// The PostHog project key. Empty: Sthyra has none, so this build sends nothing and shows no switch for it.
+    /// A build can set its own with the `SthyraPostHogKey` entry in Info.plist. Such a key can only add events, never read them.
+    public static let projectKey = ""
     public static let endpoint = URL(string: "https://us.i.posthog.com/batch/")!
-    public static let privacyLink = URL(string: "https://github.com/shreyvaughn/osmodive#privacy-and-analytics")!
     /// The settings switch and the one plain line under it.
     public static let toggleTitle = "Share anonymous usage data"
     public static let toggleNote = "Sends timings, errors and which features you use. Never your words, speech, screen, app names or files."
-    public static let notice = "OsmoDive sends anonymous usage data to help us improve it. No prompts, speech or screen content. Turn off in Settings."
+    public static let notice = "Sthyra sends anonymous usage data to help us improve it. No prompts, speech or screen content. Turn off in Settings."
     /// Most events kept while offline. Older ones are dropped first.
     public static let mostQueued = 500
     public static let batchSize = 100
@@ -28,7 +27,7 @@ public enum Analytics {
 
     /// Every property any event may carry, and what its value may look like.
     public static let rules: [String: Rule] = [
-        "app": .oneOf(["osmodive"]),
+        "app": .oneOf(["sthyra"]),
         "platform": .oneOf(["macos", "windows"]),
         "version": .token(32),
         "os": .oneOf(["macos", "windows"]),
@@ -62,22 +61,22 @@ public enum Analytics {
 
     /// The events and the properties each may carry besides `common`.
     public static let events: [String: Set<String>] = [
-        "osmodive_app_started": ["os", "os_version", "arch", "engine", "ai_provider", "language"],
-        "osmodive_setup_step": ["step", "status", "error_kind", "seconds"],
-        "osmodive_speech_engine": ["engine", "install_seconds", "load_ms"],
-        "osmodive_task": ["outcome", "steps", "total_ms", "first_response_ms", "error_kind", "lane"],
-        "osmodive_error": ["error_type", "frames", "source", "fatal"],
-        "osmodive_settings_changed": ["setting", "value"],
-        "osmodive_daily_active": [],
+        "sthyra_app_started": ["os", "os_version", "arch", "engine", "ai_provider", "language"],
+        "sthyra_setup_step": ["step", "status", "error_kind", "seconds"],
+        "sthyra_speech_engine": ["engine", "install_seconds", "load_ms"],
+        "sthyra_task": ["outcome", "steps", "total_ms", "first_response_ms", "error_kind", "lane"],
+        "sthyra_error": ["error_type", "frames", "source", "fatal"],
+        "sthyra_settings_changed": ["setting", "value"],
+        "sthyra_daily_active": [],
     ]
 
     /// PostHog's own keys: no person profile, no IP address, no place from the IP.
     static let fixed: [String: Any] = ["$ip": NSNull(), "$geoip_disable": true, "$process_person_profile": false]
 
-    /// False when the owner switched it off, or OSMODIVE_NO_ANALYTICS or DO_NOT_TRACK is set.
+    /// False when the owner switched it off, or STHYRA_NO_ANALYTICS or DO_NOT_TRACK is set.
     public static func allowed(optedIn: Bool, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
         guard optedIn else { return false }
-        for name in ["OSMODIVE_NO_ANALYTICS", "DO_NOT_TRACK"] {
+        for name in ["STHYRA_NO_ANALYTICS", "DO_NOT_TRACK"] {
             if let v = environment[name]?.trimmingCharacters(in: .whitespaces).lowercased(), ["1", "true", "yes", "on"].contains(v) { return false }
         }
         return true
@@ -112,7 +111,7 @@ public enum Analytics {
         var props: [String: Any] = fixed
         props["distinct_id"] = installID
         var all = properties
-        all["app"] = "osmodive"; all["platform"] = platform; all["version"] = version
+        all["app"] = "sthyra"; all["platform"] = platform; all["version"] = version
         for (k, v) in all where keys.contains(k) || common.contains(k) {
             if let ok = clean(k, v) { props[k] = ok }
         }
@@ -160,7 +159,7 @@ public enum Analytics {
 public final class AnalyticsRecorder: @unchecked Sendable {
     public typealias Transport = @Sendable (_ body: Data, _ done: @escaping @Sendable (Bool) -> Void) -> Void
 
-    private let work = DispatchQueue(label: "osmodive.analytics")
+    private let work = DispatchQueue(label: "sthyra.analytics")
     private let folder: URL
     private let key: String, platform: String, version: String
     private let environment: [String: String]
@@ -210,7 +209,7 @@ public final class AnalyticsRecorder: @unchecked Sendable {
         }
     }
 
-    /// `osmodive_daily_active`, at most once per local calendar day.
+    /// `sthyra_daily_active`, at most once per local calendar day.
     public func dailyActive(now: Date = Date()) {
         work.async { [self] in
             guard enabled else { return }
@@ -219,7 +218,7 @@ public final class AnalyticsRecorder: @unchecked Sendable {
             if (try? String(contentsOf: dayFile, encoding: .utf8)) == today { return }
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try? today.write(to: dayFile, atomically: true, encoding: .utf8)
-            if let p = Analytics.payload("osmodive_daily_active", [:], installID: installID(), platform: platform, version: version, at: now) {
+            if let p = Analytics.payload("sthyra_daily_active", [:], installID: installID(), platform: platform, version: version, at: now) {
                 queue.append(p); save()
             }
         }

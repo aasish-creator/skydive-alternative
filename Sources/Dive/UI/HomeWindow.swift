@@ -2,7 +2,7 @@ import AppKit
 import DiveCore
 import SwiftUI
 
-/// The pages of the OsmoDive window, in sidebar order.
+/// The pages of the Sthyra window, in sidebar order.
 enum Page: String, CaseIterable, Identifiable {
     case home, listening, ai, actions, general
     var id: String { rawValue }
@@ -24,18 +24,11 @@ enum Page: String, CaseIterable, Identifiable {
         case .general: "gearshape.fill"
         }
     }
-    var tint: Color {
-        switch self {
-        case .home: .dive
-        case .listening: .red
-        case .ai: .purple
-        case .actions: .orange
-        case .general: .gray
-        }
-    }
+    /// The short name in the bar at the top.
+    var tab: String { self == .actions ? "Safety" : title }
 }
 
-/// The OsmoDive window: a sidebar of pages, with setup on Home until everything is ready.
+/// The Sthyra window: pages raised out of one sheet, a bar of pages at the top, and setup on Home until everything is ready.
 struct HomeWindow<M: DiveModel>: View {
     @ObservedObject var engine: M
     @State private var page: Page
@@ -53,28 +46,35 @@ struct HomeWindow<M: DiveModel>: View {
         _form = StateObject(wrappedValue: form ?? PickerForm(draft: connections == nil ? .saved : engine.ai, connections: connections))
     }
 
-    /// Steps left before OsmoDive can work.
+    /// Steps left before Sthyra can work.
     private var missing: Int {
-        (permissions.trusted ? 0 : 1) + (permissions.hears == nil ? 0 : 1) + (SpeechSetup.supported && !engine.speechInstalled ? 1 : 0)
+        (permissions.trusted ? 0 : 1) + (permissions.hears == nil ? 0 : 1) + (engine.needsSpeech ? 1 : 0) + (engine.hearingKeyMissing == nil ? 0 : 1)
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Sidebar(page: $page, missing: missing)
-            Divider().ignoresSafeArea()
+        ZStack(alignment: .top) {
+            Color.surface.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.xl) {
                     content
                 }
-                .padding(.horizontal, Space.xxl).padding(.top, 36).padding(.bottom, Space.xxl)
-                .frame(maxWidth: 620, alignment: .leading)
+                .padding(.horizontal, Space.xxl).padding(.top, page == .home ? 74 : 96).padding(.bottom, Space.xxl)
+                .frame(maxWidth: page == .home ? 860 : 720, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .background(Color(nsColor: .windowBackgroundColor))
+            .id(page)
+            // Rows fade out before they reach the bar.
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.35), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 78).frame(maxHeight: .infinity, alignment: .top)
+                .overlay(Rectangle().padding(.top, 78)))
+            TopBar(page: $page, missing: missing)
         }
-        // The title bar is see-through: the sidebar's own top space clears the window buttons.
+        .foregroundStyle(Color.ink)
+        .buttonStyle(SoftButton())
+        .toggleStyle(SlideSwitch())
+        // The title bar is see-through: the bar of pages sits beside the window buttons.
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 720, idealWidth: 780, minHeight: 540, idealHeight: 620)
+        .frame(minWidth: 780, idealWidth: 900, minHeight: 560, idealHeight: 700)
         // First run can switch the AI by itself. Show what is in use.
         .onChange(of: engine.ai) { now in form.draft = now }
         // Reads the macOS switches once a second while the window shows, and stops when it closes.
@@ -84,6 +84,7 @@ struct HomeWindow<M: DiveModel>: View {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 if Task.isCancelled { return }
                 permissions = .now(lookingAtPictures: engine.pictures, before: permissions)
+                engine.noticeSpeech()
             }
         }
     }
@@ -99,52 +100,27 @@ struct HomeWindow<M: DiveModel>: View {
     }
 }
 
-/// The page list on the left, with the app's state at the bottom.
-private struct Sidebar: View {
+/// The pages in a groove at the top, with the name beside the window buttons and the app's state on the right.
+private struct TopBar: View {
     @Binding var page: Page
     let missing: Int
+    /// The room macOS takes for its three buttons.
+    private let windowButtons: CGFloat = 62
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: Space.s + 2) {
-                AppMark(size: 30)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("OsmoDive").font(.system(size: 14, weight: .semibold))
-                    Text("Voice control for your Mac").font(.system(size: 10.5)).foregroundStyle(.secondary)
+        ZStack {
+            Segments("Pages", Page.allCases, selection: $page, large: true, label: \.tab, spoken: \.title)
+            HStack {
+                Name().padding(.leading, windowButtons)
+                Spacer()
+                HStack(spacing: 7) {
+                    Lamp(color: missing == 0 ? .good : .warn)
+                    Text(missing == 0 ? "Ready" : "\(missing) to set up").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.quiet)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(missing == 0 ? "Ready" : "\(missing) setup \(missing == 1 ? "step" : "steps") left")
             }
-            .padding(.horizontal, Space.s).padding(.top, 38).padding(.bottom, Space.l)
-            .accessibilityElement(children: .combine)
-            ForEach(Page.allCases) { p in
-                Button { page = p } label: {
-                    HStack(spacing: Space.s + 2) {
-                        IconTile(symbol: p.symbol, tint: p.tint, size: 22)
-                        Text(p.title).font(.system(size: 13, weight: page == p ? .semibold : .regular))
-                        Spacer(minLength: 0)
-                        if p == .home, missing > 0 {
-                            Text("\(missing)").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                                .frame(minWidth: 18, minHeight: 18).background(Color.orange, in: Capsule())
-                                .accessibilityLabel("\(missing) setup \(missing == 1 ? "step" : "steps") left")
-                        }
-                    }
-                    .padding(.horizontal, Space.s).padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                    .background(page == p ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(page == p ? [.isButton, .isSelected] : .isButton)
-            }
-            Spacer()
-            HStack(spacing: 6) {
-                Circle().fill(missing == 0 ? Color.green : .orange).frame(width: 7, height: 7)
-                Text(missing == 0 ? "Ready" : "Setup needed").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, Space.s).padding(.bottom, Space.l)
-            .accessibilityElement(children: .combine)
         }
-        .padding(.horizontal, Space.s)
-        .frame(width: 208)
-        .frame(maxHeight: .infinity)
-        .background(.thinMaterial)
+        .padding(.horizontal, Space.xl).padding(.top, 7)
     }
 }
 
@@ -152,10 +128,11 @@ private struct Sidebar: View {
 private struct PageHeader: View {
     let title: String, line: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.pageTitle).accessibilityAddTraits(.isHeader)
-            Text(line).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.pageTitle).tracking(-0.7).accessibilityAddTraits(.isHeader)
+            Text(line).font(.system(size: 14)).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.leading, Space.l)
     }
 }
 
@@ -165,103 +142,152 @@ private struct HomePage<M: DiveModel>: View {
     @ObservedObject var engine: M
     let permissions: Permissions
     let open: (Page) -> Void
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.controlActiveState) private var active
     private let tips: [(symbol: String, label: String, say: String)] = [
         ("app.badge", "Open", "“open Notes”"), ("magnifyingglass", "Search", "“search Wikipedia for Saturn”"),
         ("cursorarrow.click.2", "Click", "“click Save”"), ("arrow.up.and.down", "Move", "“scroll down”, “next tab”"),
     ]
 
-    private var aiName: String {
-        let ai = engine.ai
-        let name = switch ai.kind { case .claude: "Claude plan"; case .chatgpt: "ChatGPT plan"; case .local: "Local model"; case .api: "API key" }
-        let model = ai.model.trimmingCharacters(in: .whitespaces)
-        return model.isEmpty ? name : "\(name), \(model)"
+    /// The model that answers, and where it comes from.
+    private var brain: (model: String, from: String) {
+        let ai = engine.ai, own = ai.model.trimmingCharacters(in: .whitespaces)
+        if ai.isClaudeKey { return (ClaudeModel.title(own.isEmpty ? ClaudeModel.quick.id : own), "Your Claude API key") }
+        switch ai.kind {
+        case .claude: return (ClaudeModel.title(own.isEmpty ? ClaudeModel.quick.id : own), "Your Claude plan")
+        case .chatgpt: return (own.isEmpty ? "Codex default" : own, "Your ChatGPT plan")
+        case .local: return (own.isEmpty ? "No model yet" : own, "On this Mac")
+        case .api: return (own.isEmpty ? "No model yet" : own, "Your API key")
+        }
     }
     private var shortcut: TalkShortcut { engine.talkKey.shortcut }
-    private var needsSpeech: Bool { SpeechSetup.supported && !engine.speechInstalled }
-    private var ready: Bool { permissions.trusted && permissions.hears == nil && !needsSpeech }
+    private var ready: Bool { permissions.trusted && permissions.hears == nil && !engine.needsSpeech && engine.hearingKeyMissing == nil }
 
     var body: some View {
         UpdateBanner()
-        VStack(alignment: .leading, spacing: Space.l) {
-            VStack(alignment: .leading, spacing: Space.s) {
-                HStack(spacing: Space.s) {
+        VStack(spacing: Space.l + 2) {
+            // It rests while another app is in front.
+            Orb(mood: engine.handsFree ? .openMic : .calm, size: 156, moving: !still && active != .inactive)
+            VStack(spacing: Space.m) {
+                HStack(spacing: Space.s + 2) {
                     Text("Hold")
-                    // The cap grows by a quarter without taking more room, so a long name needs more space around it.
-                    Keycap(shortcut.short, wide: true).scaleEffect(1.25).padding(.horizontal, shortcut.short.count > 7 ? CGFloat(shortcut.short.count) + 2 : 6)
+                    Keycap(shortcut.short, wide: true, size: 17)
                     Text("and speak")
                 }
-                .font(.system(size: 26, weight: .semibold))
+                .font(.system(size: 21, weight: .semibold)).tracking(-0.3)
+                .padding(.horizontal, 26).frame(height: 60)
+                .raised(Capsule(), .panel)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Hold \(shortcut.name) and speak")
-                Text("Let go to send. Click anything or press a key to stop.").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("Let go to send. Click anything or press a key to stop.").font(.system(size: 13)).foregroundStyle(Color.quiet)
             }
         }
+        .frame(maxWidth: .infinity)
         UsageNotice()
         if !ready {
             SettingsSection("Finish setup") {
-                SettingRow("Accessibility", symbol: "accessibility", tint: .blue,
-                           detail: permissions.trusted ? "On" : "Lets OsmoDive click, type and scroll for you.") {
+                SettingRow("Accessibility", symbol: "accessibility",
+                           detail: permissions.trusted ? "On" : "Lets Sthyra click, type and scroll for you.") {
                     if permissions.trusted { Done() } else {
-                        Button("Turn On") { openAccessibilitySettings() }.buttonStyle(.borderedProminent).tint(.dive)
+                        Button("Turn On") { openAccessibilitySettings() }.buttonStyle(MainButton())
                     }
                 }
                 if let hears = permissions.hears {
                     RowDivider()
-                    SettingRow("Microphone", symbol: "mic.fill", tint: .red, detail: hears.note) {
-                        Button("Open Settings") { openPrivacy(hears.pane) }
+                    SettingRow("Microphone", symbol: "mic.fill", detail: hears.note) {
+                        if let pane = hears.pane { Button("Open Settings") { openPrivacy(pane) } }
+                        else { Button("Allow") { Task { _ = await Voice.access() } }.buttonStyle(MainButton()) }
                     }
                 }
-                if SpeechSetup.supported, !engine.speechInstalled || engine.speechSetup.state == .done {
+                if let company = engine.hearingKeyMissing {
+                    RowDivider()
+                    SettingRow("\(company) key", symbol: "key.fill", detail: "\(company) hears your \(engine.language.english). It needs your own API key.") {
+                        Button("Add Key") { open(.listening) }.buttonStyle(MainButton())
+                    }
+                }
+                if engine.needsSpeech || (SpeechSetup.supported && !engine.language.online && engine.speechSetup.state == .done) {
                     RowDivider()
                     SpeechRow(engine: engine, setup: engine.speechSetup)
                 }
             }
         }
-        VStack(alignment: .leading, spacing: Space.s) {
-            Text("Try saying").font(.sectionTitle).foregroundStyle(.secondary).padding(.leading, Space.xs).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.s), GridItem(.flexible(), spacing: Space.s)], spacing: Space.s) {
-                ForEach(tips, id: \.label) { tip in
-                    HStack(spacing: Space.s + 2) {
-                        Image(systemName: tip.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.dive).frame(width: 20).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(tip.label).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                            Text(tip.say).font(.system(size: 13)).lineLimit(1).minimumScaleFactor(0.85)
+        HStack(alignment: .top, spacing: Space.m) {
+            Card(label: "AI model", value: brain.model, note: brain.from, open: { open(.ai) })
+            Card(label: "Hands-free", value: engine.handsFree ? "On" : "Off", note: engine.handsFreeLine(engine.doubleTapHint)) {
+                Toggle("Hands-free", isOn: Binding(get: { engine.handsFree }, set: { engine.switchHandsFree($0) }))
+                    .disabled(!engine.canHandsFree && !engine.handsFree)
+            }
+            Card(label: "Risky steps", value: engine.asks ? "Asks first" : "Never asks", note: engine.asks ? "Before sending, deleting or paying." : "Sends, deletes and pays without asking.", open: { open(.actions) })
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: Space.s + 2) {
+            SectionTitle("Try saying")
+            HStack(spacing: 0) {
+                ForEach(Array(tips.enumerated()), id: \.element.label) { n, tip in
+                    if n > 0 { Groove(vertical: true).padding(.vertical, Space.l) }
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Image(systemName: tip.symbol).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.dive).accessibilityHidden(true)
+                            Text(tip.label).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color.quiet)
                         }
-                        Spacer(minLength: 0)
+                        Text(tip.say).font(.system(size: 13.5, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, Space.m).padding(.vertical, 10)
-                    .background(Color.groupFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.groupStroke))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.horizontal, Space.l).padding(.vertical, Space.l)
                     .accessibilityElement(children: .combine)
                 }
             }
-            HStack(spacing: 6) {
-                Image(systemName: "square.stack.3d.up.fill").foregroundStyle(Color.dive).accessibilityHidden(true)
-                Text("Keep talking: up to three requests run at once.")
-            }
-            .font(.rowDetail).foregroundStyle(.secondary).padding(.leading, Space.xs).padding(.top, 2)
+            .fixedSize(horizontal: false, vertical: true)
+            .panel()
+            Text("Keep talking: up to three requests run at once.").font(.rowDetail).foregroundStyle(Color.quiet).padding(.leading, Space.l)
         }
-        SettingsSection("Status") {
-            SettingRow("AI model", symbol: "sparkles", tint: .purple, detail: aiName) {
-                Button("Change") { open(.ai) }
+    }
+}
+
+/// One fact about Sthyra on Home, large enough to read at a glance. With `open`, the whole card is a button.
+private struct Card<Control: View>: View {
+    let label: String, value: String, note: String
+    var open: (() -> Void)?
+    let control: Control
+
+    init(label: String, value: String, note: String, @ViewBuilder control: () -> Control) {
+        self.label = label; self.value = value; self.note = note; self.control = control()
+    }
+
+    var body: some View {
+        if let open { Button(action: open) { face }.buttonStyle(CardButton()).accessibilityHint("Opens its settings") } else { face }
+    }
+
+    private var face: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.quiet)
+                Spacer(minLength: Space.s)
+                if open != nil { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.quiet).accessibilityHidden(true) }
+                control
             }
-            RowDivider()
-            ToggleRow(title: "Hands-free", symbol: "mic.fill", tint: .red,
-                      detail: engine.speechInstalled ? engine.doubleTapHint : "Needs Parakeet speech first.",
-                      isOn: Binding(get: { engine.handsFree }, set: { engine.switchHandsFree($0) }))
-                .disabled(!engine.speechInstalled && !engine.handsFree)
-            RowDivider()
-            SettingRow("Risky steps", symbol: "hand.raised.fill", tint: .orange, detail: engine.asks ? "Asks you first" : "Never asks") {
-                Button("Change") { open(.actions) }
-            }
+            .frame(height: 22)
+            Text(value).font(.system(size: 21, weight: .semibold)).tracking(-0.4).lineLimit(1).truncationMode(.middle)
+            Text(note).font(.rowDetail).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, Space.l + 2).padding(.vertical, Space.l)
+        .panel()
+        .contentShape(RoundedRectangle(cornerRadius: Space.card, style: .continuous))
+    }
+}
+
+extension Card where Control == EmptyView {
+    init(label: String, value: String, note: String, open: @escaping () -> Void) {
+        self.init(label: label, value: value, note: note) { EmptyView() }
+        self.open = open
     }
 }
 
 /// A green tick for a finished step.
 private struct Done: View {
     var body: some View {
-        Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(.green).accessibilityLabel("Done")
+        Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(Color.good).accessibilityLabel("Done")
     }
 }
 
@@ -271,24 +297,24 @@ struct SpeechRow<M: DiveModel>: View {
     @ObservedObject var setup: SpeechSetup
     var body: some View {
         if !SpeechSetup.supported {
-            SettingRow("Apple speech", symbol: "waveform", tint: .gray, detail: SpeechSetup.intel)
+            SettingRow("Apple speech", symbol: "waveform", detail: SpeechSetup.intel)
         } else {
             switch setup.state {
             case .running(let step):
-                SettingRow("Installing Parakeet speech", symbol: "arrow.down", tint: .blue, detail: "\(step). Keep OsmoDive open; holding \(engine.talkKey.shortcut.short) still works meanwhile.") {
+                SettingRow("Installing Parakeet speech", symbol: "arrow.down", detail: "\(step). Keep Sthyra open; holding \(engine.talkKey.shortcut.short) still works meanwhile.") {
                     ProgressView().controlSize(.small)
                 }
             case .failed(let why):
-                SettingRow("Speech setup failed", symbol: "exclamationmark.triangle.fill", tint: .orange, detail: why) {
+                SettingRow("Speech setup failed", symbol: "exclamationmark.triangle.fill", detail: why) {
                     Button("Try Again") { engine.setUpSpeech() }
                 }
-            case .idle where !engine.speechInstalled:
-                SettingRow("Parakeet speech", symbol: "waveform", tint: .blue, detail: "Understands you far better than Apple speech. Runs on this Mac. About 2.5 GB.", badge: "Recommended") {
-                    Button("Set Up") { engine.setUpSpeech() }.buttonStyle(.borderedProminent).tint(.dive)
+            case .idle where !engine.speechInstalled, .done where !engine.speechInstalled:
+                SettingRow("Parakeet speech", symbol: "waveform", detail: "Understands you far better than Apple speech. Runs on this Mac. About 2.5 GB.", badge: "Recommended") {
+                    Button("Set Up") { engine.setUpSpeech() }.buttonStyle(MainButton())
                 }
             case .idle, .done:
-                SettingRow("Parakeet speech", symbol: "waveform", tint: .green,
-                           detail: engine.speechReady || setup.state != .done ? "Runs on this Mac and understands you far better than Apple speech." : "Installed. If it does not start, reopen OsmoDive.") {
+                SettingRow("Parakeet speech", symbol: "waveform",
+                           detail: engine.speechReady || setup.state != .done ? "Runs on this Mac and understands you far better than Apple speech." : "Installed. If it does not start, reopen Sthyra.") {
                     Done()
                 }
             }
@@ -302,35 +328,36 @@ struct SpeechRow<M: DiveModel>: View {
 private struct ListeningPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     var body: some View {
-        PageHeader(title: "Listening", line: "How OsmoDive hears you.")
+        PageHeader(title: "Listening", line: "How Sthyra hears you.")
         SettingsSection("Language") { LanguageRow(engine: engine) }
         TalkShortcutSection(talk: engine.talkKey)
-        SettingsSection("Speech") { SpeechRow(engine: engine, setup: engine.speechSetup) }
-        SettingsSection("Hands-free", footer: engine.doubleTapHint) {
-            ToggleRow(title: "Hands-free", symbol: "mic.fill", tint: .red,
-                      detail: engine.speechInstalled ? "Just talk. Say “stop listening” to end." : "Needs Parakeet speech first.",
+        if !engine.language.online { SettingsSection("Speech") { SpeechRow(engine: engine, setup: engine.speechSetup) } }
+        SettingsSection("Hands-free", footer: engine.language.online ? nil : engine.doubleTapHint) {
+            ToggleRow(title: "Hands-free", symbol: "mic.fill",
+                      detail: engine.handsFreeLine("Just talk. Say “stop listening” to end."),
                       isOn: Binding(get: { engine.handsFree }, set: { engine.switchHandsFree($0) }))
-                .disabled(!engine.speechInstalled && !engine.handsFree)
+                .disabled(!engine.canHandsFree && !engine.handsFree)
             RowDivider()
-            ToggleRow(title: "Only listen after “OsmoDive”", symbol: "text.bubble.fill", tint: .indigo,
+            ToggleRow(title: "Only listen after “Sthyra”", symbol: "text.bubble.fill",
                       detail: "Ignores talk that does not start with its name. “Stop” always works.", isOn: $engine.nameOnly)
         }
-        SettingsSection("While you talk", footer: "Works when you hold right ⌥ and in hands-free.") {
-            ToggleRow(title: "Instant mode", symbol: "bolt.fill", tint: .yellow,
+        SettingsSection("While you talk", footer: engine.language.online ? "\(engine.language.english) is heard when you let go of \(engine.talkKey.shortcut.short), so Instant mode has to wait until then."
+                        : "Works when you hold \(engine.talkKey.shortcut.short) and in hands-free.") {
+            ToggleRow(title: "Instant mode", symbol: "bolt.fill",
                       detail: "It acts while you still talk. Sending, deleting and paying wait until you finish.",
                       badge: "Beta", isOn: $engine.instant)
         }
         VoiceSettings(engine: engine)
         SpokenRepliesSettings(engine: engine)
         SettingsSection("Eye tracking") {
-            SettingRow("Eye tracking", symbol: "eye.fill", tint: .teal, detail: "Say “open this” and look at it. Uses the camera while OsmoDive listens. Camera pictures stay on this Mac.", badge: "Experimental") {
-                Toggle("Eye tracking", isOn: Binding(get: { engine.eyes }, set: { engine.setEyes($0) })).toggleStyle(.switch).labelsHidden().controlSize(.small)
+            SettingRow("Eye tracking", symbol: "eye.fill", detail: "Say “open this” and look at it. Uses the camera while Sthyra listens. Camera pictures stay on this Mac.", badge: "Experimental") {
+                Toggle("Eye tracking", isOn: Binding(get: { engine.eyes }, set: { engine.setEyes($0) }))
             }
             if engine.eyes {
                 RowDivider()
-                ToggleRow(title: "Show where I look", symbol: "scope", tint: .teal, detail: "A soft ring follows your eyes.", isOn: $engine.showEyes)
+                ToggleRow(title: "Show where I look", symbol: "scope", detail: "A soft ring follows your eyes.", isOn: $engine.showEyes)
                 RowDivider()
-                SettingRow("Calibration", symbol: "target", tint: .teal, detail: "About 40 seconds of dots. Escape ends it.") {
+                SettingRow("Calibration", symbol: "target", detail: "About 40 seconds of dots. Escape ends it.") {
                     Button("Set Up Again") { engine.calibrate() }
                 }
             }
@@ -357,32 +384,28 @@ private struct ActionsPage<M: DiveModel>: View {
     let permissions: Permissions
     private let newEnough: Bool = { if #available(macOS 14, *) { true } else { false } }()
     var body: some View {
-        PageHeader(title: "Actions & Safety", line: "What OsmoDive may do on its own.")
+        PageHeader(title: "Actions & Safety", line: "What Sthyra may do on its own.")
         SettingsSection("Risky steps", footer: "Password fields and dangerous commands are refused either way.") {
-            SettingRow("Before risky steps", symbol: "hand.raised.fill", tint: .orange,
+            SettingRow("Before risky steps", symbol: "hand.raised.fill",
                        detail: engine.asks ? "Asks before sending, deleting, paying and similar steps." : "Runs them without asking.") {
-                Picker("Before risky steps", selection: $engine.asks) {
-                    Text("Ask first").tag(true)
-                    Text("Never ask").tag(false)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                Segments("Before risky steps", [true, false], selection: $engine.asks) { $0 ? "Ask first" : "Never ask" }
             }
         }
         SettingsSection("Screen") {
-            ToggleRow(title: "Look at pictures", symbol: "photo.fill", tint: .indigo,
+            ToggleRow(title: "Look at pictures", symbol: "photo.fill",
                       detail: newEnough ? "When a request needs it, your AI gets one picture of the window or screen." : "Needs macOS 14 or later.",
                       isOn: Binding(get: { engine.pictures }, set: { engine.setPictures($0) }))
                 .disabled(!newEnough && !engine.pictures)
         }
         if engine.pictures, !permissions.sees {
-            Notice(text: "Allow OsmoDive under Screen & System Audio Recording, then reopen it.", button: "Open Settings") { openPrivacy("Privacy_ScreenCapture") }
+            Notice(text: "Allow Sthyra under Screen & System Audio Recording, then reopen it.", button: "Open Settings") { openPrivacy("Privacy_ScreenCapture") }
         }
         SettingsSection("Requests") {
-            SettingRow("Stop any time", symbol: "stop.fill", tint: .red, detail: "Click anything or press any key. Escape also answers No.") {
+            SettingRow("Stop any time", symbol: "stop.fill", detail: "Click anything or press any key. While Sthyra asks something, press Escape or say “stop”.") {
                 Keycap("esc")
             }
             RowDivider()
-            ToggleRow(title: "Simultaneous tasks", symbol: "square.stack.3d.up.fill", tint: .dive,
+            ToggleRow(title: "Simultaneous tasks", symbol: "square.stack.3d.up.fill",
                       detail: "Tasks joined by “also”, “at the same time” or “meanwhile” run at once, up to three.",
                       isOn: $engine.simultaneous)
         }
@@ -395,37 +418,44 @@ private struct GeneralPage: View {
     let trusted: Bool
     @AppStorage(MenuBarOnly.key) private var menuBarOnly = false
     var body: some View {
-        PageHeader(title: "General", line: "Menu bar, updates, privacy and permissions.")
+        PageHeader(title: "General", line: Updates.checks ? "Menu bar, updates, privacy and permissions." : "Menu bar, privacy and permissions.")
         SettingsSection("Menu bar") {
-            ToggleRow(title: MenuBarOnly.title, symbol: "menubar.rectangle", tint: .dive, detail: MenuBarOnly.note, isOn: $menuBarOnly)
+            ToggleRow(title: MenuBarOnly.title, symbol: "menubar.rectangle", detail: MenuBarOnly.note, isOn: $menuBarOnly)
         }
-        SettingsSection("Updates") { UpdateToggle() }
-        SettingsSection("Privacy") { PrivacyToggle(); UsageToggle() }
+        if Updates.checks { SettingsSection("Updates") { UpdateToggle() } }
+        SettingsSection("Privacy") {
+            PrivacyToggle()
+            if Usage.canSend { RowDivider(); UsageToggle() }
+        }
         SettingsSection("Permissions") {
-            SettingRow("Accessibility", symbol: "accessibility", tint: .blue, detail: trusted ? "On. OsmoDive can click and type." : "Off. OsmoDive cannot click or type yet.") {
+            SettingRow("Accessibility", symbol: "accessibility", detail: trusted ? "On. Sthyra can click and type." : "Off. Sthyra cannot click or type yet.") {
                 Button("Open Settings") { openAccessibilitySettings() }
             }
         }
         HStack {
-            Text("OsmoDive \(Updater.current.map { "version \($0)" } ?? "development build")").font(.rowDetail).foregroundStyle(.secondary)
+            Text("Sthyra \(Updater.current.map { "version \($0)" } ?? "development build")").font(.rowDetail).foregroundStyle(Color.quiet)
             Spacer()
-            Button("Quit OsmoDive") { NSApp.terminate(nil) }
+            Button("Quit Sthyra") { NSApp.terminate(nil) }
         }
     }
 }
 
-/// The OsmoDive window: content under a see-through title bar, free to resize.
+/// The Sthyra window: content under a see-through title bar, free to resize.
 @MainActor func makeHomeWindow<V: View>(_ root: V) -> NSWindow {
     let controller = NSHostingController(rootView: root)
     // SwiftUI sets the smallest size only.
     controller.sizingOptions = [.minSize]
     let window = NSWindow(contentViewController: controller)
-    window.title = "OsmoDive"
+    window.title = "Sthyra"
     window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
+    // An empty toolbar only makes the title bar taller, so the window buttons sit level with the bar of pages.
+    window.toolbar = NSToolbar()
+    window.toolbarStyle = .unified
     window.isReleasedWhenClosed = false
-    window.setContentSize(NSSize(width: 780, height: 620))
+    window.isMovableByWindowBackground = true
+    window.setContentSize(NSSize(width: 900, height: 700))
     return window
 }
 

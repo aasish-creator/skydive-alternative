@@ -11,7 +11,7 @@ import Testing
 }
 
 private func scratch() throws -> URL {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("osmodive-render-test-\(UUID().uuidString)")
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("sthyra-render-test-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
     return url
 }
